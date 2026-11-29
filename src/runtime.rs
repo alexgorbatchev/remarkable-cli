@@ -8,7 +8,7 @@ use crate::{
     settings, upload,
 };
 use clap::ArgMatches;
-use cli_command_kit::Mode;
+use cli_command_kit::{HelpOptions, Mode, SkillSource};
 use std::{
     cell::Cell,
     io::Write,
@@ -241,6 +241,22 @@ pub async fn dispatch(
     match m.subcommand() {
         Some(("skill", skill)) => match skill.subcommand() {
             None => crate::skill::print(output, out, None, false),
+            Some(("install", _)) => {
+                let skill_options = HelpOptions {
+                    skill: Some(
+                        SkillSource::new("alexgorbatchev/remarkable-cli-rust", "main")
+                            .expect("the fixed skill source names a GitHub repository"),
+                    ),
+                    ..HelpOptions::default()
+                };
+                cli_command_kit::write_skill(
+                    &commands::raw_command(),
+                    m,
+                    &skill_options,
+                    &mut &mut *out,
+                )?;
+                Ok(())
+            }
             Some(("reference", reference)) => match reference.subcommand() {
                 Some(("list", _)) => crate::skill::print(output, out, None, true),
                 Some(("cat", cat)) => {

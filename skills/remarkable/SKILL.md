@@ -108,6 +108,12 @@ command below. `remarkable skill reference list` lists every topic with its comm
 Print the embedded SKILL.md, including frontmatter, byte-for-byte in either mode.
 Works offline without credentials or repository files. Redirect stdout to save it.
 
+## `remarkable skill install <dir>`
+
+Use Git to copy this skill and its reference files to `<dir>/remarkable`.
+Create missing parents, refuse an existing destination, and print
+`installed: <path>` on success.
+
 ## `remarkable skill reference`
 
 Reference group: `list`, `cat`.

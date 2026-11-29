@@ -239,6 +239,17 @@ pub fn raw_command() -> Command {
         .about("Print the embedded usage skill")
         .disable_help_subcommand(true)
         .subcommand(
+            Command::new("install")
+                .about("Install the agent skill in a target directory")
+                .arg(
+                    Arg::new("dir")
+                        .value_name("dir")
+                        .required(true)
+                        .value_parser(clap::value_parser!(std::path::PathBuf))
+                        .help("Parent directory for the installed skill"),
+                ),
+        )
+        .subcommand(
             group("reference", "Read embedded command references")
                 .subcommand(Command::new("list").about("List topics and documented commands"))
                 .subcommand(Command::new("cat").about("Print a reference verbatim").arg(
@@ -287,6 +298,7 @@ pub fn raw_command() -> Command {
 }
 pub fn command(mode: Mode) -> Command {
     let options = HelpOptions {
+        disable_completion: true,
         tree: cli_command_kit::TreeOptions {
             hide_generated_commands: true,
             ..Default::default()
