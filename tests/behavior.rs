@@ -138,7 +138,8 @@ async fn browse_cat_search_links_render_and_sync_use_native_data() {
             .unwrap()
             .is_empty()
     );
-    let tree = doc::tree(&items);
+    let (tree, omitted) = doc::tree(&items);
+    assert_eq!(omitted, 0);
     assert_eq!(tree.label, "/");
     assert_eq!(tree.children.len(), 2);
     for query in [SOURCE, FOLDER] {
@@ -247,7 +248,7 @@ async fn browse_cat_search_links_render_and_sync_use_native_data() {
                 .contains(if mode == Mode::Agent {
                     "skipped:"
                 } else {
-                    "Skipped existing"
+                    "Skipped unchanged"
                 })
         );
         doc::sync(
@@ -267,7 +268,7 @@ async fn browse_cat_search_links_render_and_sync_use_native_data() {
 }
 
 #[tokio::test]
-async fn sync_sanitizes_dot_titles_instead_of_escaping_destination() {
+async fn sync_rejects_dot_titles_instead_of_escaping_destination() {
     let cloud = Cloud::new();
     cloud
         .state
@@ -275,7 +276,7 @@ async fn sync_sanitizes_dot_titles_instead_of_escaping_destination() {
         .unwrap()
         .document(SOURCE, "..", "", content(&["p0"]), true);
     let dir = tempdir();
-    doc::sync(
+    let error = doc::sync(
         &cloud.client(),
         SOURCE,
         doc::SyncOptions {
@@ -288,11 +289,12 @@ async fn sync_sanitizes_dot_titles_instead_of_escaping_destination() {
         &mut Vec::new(),
     )
     .await
-    .unwrap();
+    .unwrap_err();
     assert_eq!(
-        std::fs::read(dir.path().join(SOURCE).join("page-000.rm")).unwrap(),
-        RM
+        error.to_string(),
+        format!("document \"{SOURCE}\" has an invalid output directory name \"..\"")
     );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     assert!(!dir.path().parent().unwrap().join("page-000.rm").exists());
 }
 
@@ -553,6 +555,8 @@ async fn settings_transfer_verifies_source_and_destination_and_avoids_noop_commi
 #[tokio::test]
 async fn write_failures_retain_unknown_and_committed_progress() {
     for (status, corrupt, expected) in [
+        (400, false, UpdateState::Staged),
+        (404, false, UpdateState::Staged),
         (409, false, UpdateState::Staged),
         (500, false, UpdateState::CommitUnknown),
         (200, true, UpdateState::Committed),
@@ -663,6 +667,16 @@ async fn upload_records_recoverable_evidence_and_preserves_native_page_identity(
             invalid.page_ids[0] = invalid.result.id.clone();
             assert!(upload::validate_evidence(&invalid).is_err());
             invalid = e.clone();
+            invalid.author_uuid = invalid.page_ids[0].clone();
+            assert!(upload::validate_evidence(&invalid).is_err());
+            invalid = e.clone();
+            invalid.author_uuid.clear();
+            assert!(upload::validate_evidence(&invalid).is_err());
+            invalid = e.clone();
+            invalid.author_uuid = FOLDER.into();
+            let content = &files[&format!("{}.content", e.result.id)];
+            assert!(upload::check_identity(&invalid, content).is_err());
+            invalid = e.clone();
             invalid.page_ids.pop();
             assert!(upload::validate_evidence(&invalid).is_err());
         }
@@ -750,7 +764,6 @@ fn subprocess_cli_executes_all_read_subjects_and_completion_shells() {
         vec!["doc", "search", SOURCE, "Link"],
         vec!["doc", "links", SOURCE],
         vec!["auth", "status"],
-        vec!["status"],
         vec!["auth", "token"],
     ] {
         for agent in [false, true] {
@@ -887,7 +900,7 @@ fn subprocess_stroke_and_embedded_skill_contracts_are_complete() {
     }
     assert_eq!(
         text(&command(&cloud, dir.path(), &["--version"], true)),
-        "dev\n"
+        concat!(env!("CARGO_PKG_VERSION"), "\n")
     );
     assert!(
         text(&command(&cloud, dir.path(), &[], true)).starts_with(remarkable_cli::commands::ALERT)
@@ -929,7 +942,7 @@ fn subprocess_parse_errors_show_usage_but_runtime_errors_print_once_without_usag
     assert!(!error.contains("Usage:"));
     for (status, exit) in [(401, 4), (404, 1), (500, 5)] {
         cloud.state.lock().unwrap().reject_status = status;
-        let result = command(&cloud, dir.path(), &["status"], true);
+        let result = command(&cloud, dir.path(), &["auth", "status"], true);
         assert_eq!(
             result.status.code(),
             Some(exit),
@@ -966,7 +979,13 @@ async fn execute_library_reports_parse_help_and_credentials_without_network() {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     assert_eq!(
         runtime::execute(
-            ["remarkable", "--config", config.to_str().unwrap(), "status"],
+            [
+                "remarkable",
+                "--config",
+                config.to_str().unwrap(),
+                "auth",
+                "status"
+            ],
             Mode::Agent,
             &mut out,
             &mut err
@@ -1189,7 +1208,7 @@ fn credentials(path: &Path, user: &str) {
     .unwrap();
 }
 fn connected(cloud: &Cloud, mut command: Command, user: &str) {
-    let result = command.arg("status").output().unwrap();
+    let result = command.args(["auth", "status"]).output().unwrap();
     assert!(
         result.status.success(),
         "{}",
@@ -1214,7 +1233,7 @@ fn isolated_processes_resolve_config_and_cache_precedence_without_global_environ
     connected(&cloud, run(&cloud, home), "fallback-user");
     assert!(home.join(".cache/remarkable-cli/blobs").exists());
     let xdg = home.join("config-base");
-    credentials(&xdg.join("remarkable-cli/config.json"), "xdg-user");
+    credentials(&xdg.join("remarkable-cli/credentials"), "xdg-user");
     let cache = home.join("cache-base");
     let mut command = run(&cloud, home);
     command
@@ -1247,7 +1266,7 @@ fn isolated_processes_resolve_config_and_cache_precedence_without_global_environ
         ]);
     connected(&cloud, command, "explicit-user");
     assert!(explicit_cache.join("blobs").exists());
-    let default_xdg = home.join(".config/remarkable-cli/config.json");
+    let default_xdg = home.join(".config/remarkable-cli/credentials");
     credentials(&default_xdg, "default-xdg-user");
     let mut command = run(&cloud, home);
     command
@@ -1276,19 +1295,19 @@ fn pairing_creates_fallback_credentials_and_config_failures_print_once() {
             .device_token,
         "fake-device"
     );
-    for (name, data) in [
-        ("invalid.json", b"not credentials".as_slice()),
-        ("empty.json", b""),
+    for (name, data, status) in [
+        ("invalid.json", b"not credentials".as_slice(), 1),
+        ("empty.json", b"", 4),
     ] {
         let path = dir.path().join(name);
         std::fs::write(&path, data).unwrap();
         let result = run(&cloud, dir.path())
-            .args(["--config", path.to_str().unwrap(), "status"])
+            .args(["--config", path.to_str().unwrap(), "auth", "status"])
             .output()
             .unwrap();
         assert_eq!(
             result.status.code(),
-            Some(4),
+            Some(status),
             "{}",
             String::from_utf8_lossy(&result.stderr)
         );
@@ -1300,13 +1319,13 @@ fn pairing_creates_fallback_credentials_and_config_failures_print_once() {
         );
     }
     let result = run(&cloud, dir.path())
-        .args(["--config", dir.path().to_str().unwrap(), "status"])
+        .args(["--config", dir.path().to_str().unwrap(), "auth", "status"])
         .output()
         .unwrap();
     assert_eq!(result.status.code(), Some(1));
     let result = run(&cloud, dir.path())
         .env("REMARKABLE_HOST", ":bad address")
-        .arg("status")
+        .args(["auth", "status"])
         .output()
         .unwrap();
     assert_eq!(result.status.code(), Some(1));

@@ -1,11 +1,12 @@
 use crate::{
-    error::{Error, Result, message},
+    error::{Error, Result, ResultExt, message, read_file, settled},
     import,
     json::{self, Object},
+    library::Library,
     output::Output,
     snapshot,
 };
-use remarkable_cloud::{Client, FileUpdate, UpdateDocumentOptions, UpdateState};
+use remarkable_cloud::{FileUpdate, UpdateDocumentOptions, UpdateState};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use std::{
@@ -36,15 +37,18 @@ pub struct Difference {
     pub source: Option<Box<RawValue>>,
 }
 pub fn mapping(path: &Path) -> Result<Vec<PageMap>> {
-    let rows: Vec<PageMap> = json::decode(&std::fs::read(path)?)?;
+    let data = read_file(path).context("reading settings mapping")?;
+    let rows: Vec<PageMap> = json::decode(&data).context("decoding settings mapping")?;
     validate_map(&rows)?;
     Ok(rows)
 }
 pub fn validate_map(rows: &[PageMap]) -> Result<()> {
     let (mut source, mut dest) = (HashSet::new(), HashSet::new());
-    for row in rows {
+    for (index, row) in rows.iter().enumerate() {
         if !source.insert(row.source_page) || !dest.insert(row.destination_page) {
-            return Err(message("mapping has duplicate source or destination pages"));
+            return Err(message(format!(
+                "mapping row {index} has negative or duplicate source/destination page"
+            )));
         }
     }
     Ok(())
@@ -175,10 +179,10 @@ pub fn merge(
     differences: &mut Vec<Difference>,
 ) -> Result<Vec<u8>> {
     validate_map(map)?;
-    let source_ids = json::page_ids(source)?;
-    let dest_ids = json::page_ids(destination)?;
-    viewport(source)?;
-    viewport(destination)?;
+    let source_ids = json::page_ids(source).context("source page structure")?;
+    let dest_ids = json::page_ids(destination).context("destination page structure")?;
+    viewport(source).context("source viewport")?;
+    viewport(destination).context("destination viewport")?;
     for row in map {
         if row.source_page >= source_ids.len() || row.destination_page >= dest_ids.len() {
             return Err(message(format!(
@@ -221,7 +225,7 @@ pub fn merge(
             dest.remove(key);
         }
     }
-    Ok(serde_json::to_vec(&dest)?)
+    json::compact(&dest)
 }
 struct Progress {
     state: UpdateState,
@@ -283,7 +287,7 @@ pub struct TransferOptions<'a> {
     pub replace_viewport: bool,
 }
 pub async fn transfer(
-    client: &Client,
+    library: &Library,
     options: TransferOptions<'_>,
     output: &Output,
     out: &mut dyn Write,
@@ -301,9 +305,13 @@ pub async fn transfer(
         return Err(message("source and destination must be separate documents"));
     }
     validate_map(map)?;
-    let (root, manifest) = snapshot::root(client).await?;
-    let src = snapshot::read(client, &manifest, source).await?;
-    let dst = snapshot::read(client, &manifest, dest).await?;
+    let (root, manifest) = snapshot::settings_root(library).await?;
+    let src = snapshot::read(library, &manifest, source)
+        .await
+        .context("source snapshot")?;
+    let dst = snapshot::read(library, &manifest, dest)
+        .await
+        .context("destination snapshot")?;
     let mut progress = Progress {
         state: UpdateState::Staged,
         source: source.into(),
@@ -316,9 +324,10 @@ pub async fn transfer(
         differences: vec![],
     };
     let operation = async {
-        let src_fields = json::object(&src.files[&format!("{source}.content")])?;
+        let src_fields =
+            json::object(&src.files[&format!("{source}.content")]).context("source content")?;
         let original = &dst.files[&format!("{dest}.content")];
-        let dest_fields = json::object(original)?;
+        let dest_fields = json::object(original).context("destination content")?;
         let mut content = merge(
             &src_fields,
             &dest_fields,
@@ -343,8 +352,11 @@ pub async fn transfer(
                     data: content.clone(),
                 }],
             };
-            let (result, error) = match client
+            let mut sent = false;
+            let (result, error) = match library
+                .client()
                 .update_document_files_at_root_with_progress(&options, &mut |p| {
+                    sent |= p.state == UpdateState::CommitUnknown;
                     commit.set(if p.state == UpdateState::Verified {
                         UpdateState::Committed
                     } else {
@@ -359,28 +371,39 @@ pub async fn transfer(
             };
             progress.state = result.state;
             progress.uploaded = result.uploaded;
-            progress.root_hash = result.root_hash;
+            // Nothing was committed or attempted until every file was staged.
+            if sent {
+                progress.root_hash = result.root_hash;
+            }
             if let Some(error) = error {
+                progress.state = settled(progress.state, &error);
                 commit.set(progress.state);
-                return Err(error.into());
+                return Err(error).context(format!(
+                    "settings transfer state {}",
+                    import::state(progress.state)
+                ));
             }
             progress.state = UpdateState::Committed;
         } else {
             content = original.clone();
             progress.root_hash = root.hash.clone();
         }
-        let (after, manifest) = snapshot::root(client).await?;
-        if after.hash != progress.root_hash
-            || (progress.state == UpdateState::Staged && after.generation != progress.generation)
-        {
-            return Err(message(
-                "cloud root changed after settings preflight/commit",
-            ));
-        }
-        snapshot::verify(client, &manifest, &src, None).await?;
-        let current = snapshot::verify(client, &manifest, &dst, Some(&content)).await?;
-        progress.dest_hash = current.hash;
-        snapshot::guard(client, &after).await?;
+        let verify = async {
+            let (after, manifest) = snapshot::settings_root(library).await?;
+            if after.hash != progress.root_hash {
+                return Err(message(
+                    "cloud root changed after settings preflight/commit",
+                ));
+            }
+            if progress.state == UpdateState::Staged && after.generation != progress.generation {
+                return Err(message("cloud generation changed after settings preflight"));
+            }
+            snapshot::verify(library, &manifest, &src, None).await?;
+            let current = snapshot::verify(library, &manifest, &dst, Some(&content)).await?;
+            progress.dest_hash = current.hash;
+            snapshot::guard(library, &after).await
+        };
+        verify.await.context("settings preservation verification")?;
         progress.state = UpdateState::Verified;
         Ok(())
     }

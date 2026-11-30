@@ -1,14 +1,15 @@
 use crate::{
-    error::{Error, Result, message},
+    error::{Error, Result, ResultExt, create_dirs, message, read_file, write_file},
+    library::{Item, Library},
     output::{Output, TreeNode, printable_text, printable_uri},
     validation,
 };
-use remarkable_cloud::{Client, DocumentContent, Item, ListOptions, Manifest};
+use remarkable_cloud::Manifest;
 use remarkable_render::{Document, PageLink};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     io::Write,
-    path::Path,
+    path::{Component, Path, PathBuf},
 };
 pub fn sort_items(items: &mut [Item]) {
     let by_id: HashMap<_, _> = items
@@ -52,13 +53,13 @@ pub fn sort_items(items: &mut [Item]) {
     });
 }
 pub async fn list(
-    client: &Client,
+    library: &Library,
     folder: &str,
     kind: &str,
     query: &str,
     limit: i64,
 ) -> Result<Vec<Item>> {
-    let mut items = client.list_items(ListOptions::default()).await?;
+    let mut items = library.list().await.context("listing cloud items")?;
     sort_items(&mut items);
     let fold = icu_casemap::CaseMapper::new();
     let query = fold.fold_string(query.trim());
@@ -79,7 +80,8 @@ pub async fn list(
         })
         .collect())
 }
-pub fn tree(items: &[Item]) -> TreeNode {
+/// The folder tree, and how many items have a parent chain that misses the root.
+pub fn tree(items: &[Item]) -> (TreeNode, usize) {
     fn children(items: &[Item], parent: &str, seen: &mut HashSet<String>) -> Vec<TreeNode> {
         items
             .iter()
@@ -103,23 +105,31 @@ pub fn tree(items: &[Item]) -> TreeNode {
             })
             .collect()
     }
-    TreeNode {
+    let mut seen = HashSet::new();
+    let root = TreeNode {
         label: "/".into(),
-        children: children(items, "", &mut HashSet::new()),
-    }
+        children: children(items, "", &mut seen),
+    };
+    (root, items.len() - seen.len())
 }
-pub fn page_ids(content: &DocumentContent) -> Vec<String> {
-    if !content.pages.is_empty() {
-        content.pages.clone()
-    } else {
-        content
-            .c_pages
-            .pages
-            .iter()
-            .filter(|p| !p.id.is_empty())
-            .map(|p| p.id.clone())
-            .collect()
-    }
+async fn resolve(library: &Library, query: &str) -> Result<Item> {
+    library
+        .resolve(query)
+        .await
+        .context(format!("resolving document {query:?}"))
+}
+async fn manifest(library: &Library, item: &Item) -> Result<Manifest> {
+    library
+        .item_manifest(item)
+        .await
+        .context("fetching document manifest")
+}
+async fn page_ids(library: &Library, item: &Item) -> Result<Vec<String>> {
+    Ok(library
+        .content(item)
+        .await
+        .context("fetching content schema")?
+        .page_ids())
 }
 fn native_page(ids: &[String], index: usize) -> Result<&str> {
     ids.get(index).map(String::as_str).ok_or(Error::Page {
@@ -127,22 +137,29 @@ fn native_page(ids: &[String], index: usize) -> Result<&str> {
         pages: ids.len(),
     })
 }
-pub async fn pdf(client: &Client, item: &Item, manifest: &Manifest) -> Result<Vec<u8>> {
+pub async fn pdf(library: &Library, item: &Item, manifest: &Manifest) -> Result<Vec<u8>> {
     let entry = manifest
         .find(&format!("{}.pdf", item.id))
         .or_else(|| manifest.find_suffix(".pdf"))
-        .ok_or_else(|| {
-            message(format!(
-                "document {:?} has no background PDF",
-                item.metadata.visible_name
-            ))
-        })?;
-    Ok(client
-        .get_blob(&entry.hash, &format!("{}.pdf", item.id))
-        .await?)
+        .ok_or_else(|| message(format!("document has no background PDF: {}", item.id)))?;
+    library
+        .blob(&entry.hash, &entry.id)
+        .await
+        .context("downloading background PDF")
+}
+fn open_pdf(bytes: Vec<u8>, context: &str) -> Result<Document> {
+    crate::pdfium::prepare()?;
+    Document::from_bytes(bytes).context(context)
+}
+fn pdf_page(document: &Document, page: usize) -> Result<isize> {
+    if page < document.num_pages() {
+        Ok(page as isize)
+    } else {
+        Err(Error::PdfPage(page))
+    }
 }
 pub async fn strokes(
-    client: &Client,
+    library: &Library,
     item: &Item,
     manifest: &Manifest,
     page_id: &str,
@@ -153,23 +170,42 @@ pub async fn strokes(
         .or_else(|| manifest.find_suffix(&format!("{page_id}.rm")));
     match entry {
         None => Ok(None),
-        Some(entry) => Ok(Some(client.get_blob(&entry.hash, &name).await?)),
+        Some(entry) => Ok(Some(
+            library
+                .blob(&entry.hash, &entry.id)
+                .await
+                .context("downloading stroke blob")?,
+        )),
     }
 }
 pub async fn inspect(
-    client: &Client,
+    library: &Library,
     query: &str,
     pages: bool,
     output: &Output,
     out: &mut dyn Write,
 ) -> Result<()> {
-    let item = client.resolve(query).await?;
+    let item = resolve(library, query).await?;
     let mut ids = Vec::new();
     let mut format = String::new();
+    let mut rows = Vec::new();
     if !item.is_collection() {
-        let content = item.get_content().await?;
-        ids = page_ids(&content);
+        let content = library
+            .content(&item)
+            .await
+            .context("fetching content schema")?;
+        ids = content.page_ids();
         format = content.file_type;
+        if pages {
+            let manifest = manifest(library, &item).await?;
+            for (index, id) in ids.iter().enumerate() {
+                let presence = manifest.find_suffix(&format!("{id}.rm")).map_or_else(
+                    || "empty".into(),
+                    |entry| format!("present ({} bytes)", entry.size),
+                );
+                rows.push(vec![index.to_string(), id.clone(), presence]);
+            }
+        }
     }
     output.key_values(
         out,
@@ -182,19 +218,7 @@ pub async fn inspect(
             ("Modified", item.metadata.last_modified.clone()),
         ],
     )?;
-    if pages && !ids.is_empty() {
-        let manifest = item.get_manifest().await?;
-        let rows = ids
-            .iter()
-            .enumerate()
-            .map(|(index, id)| {
-                let presence = manifest.find_suffix(&format!("{id}.rm")).map_or_else(
-                    || "empty".into(),
-                    |entry| format!("present ({} bytes)", entry.size),
-                );
-                vec![index.to_string(), id.clone(), presence]
-            })
-            .collect::<Vec<_>>();
+    if !rows.is_empty() {
         if output.mode == cli_command_kit::Mode::Human {
             writeln!(out)?;
         }
@@ -203,29 +227,35 @@ pub async fn inspect(
     Ok(())
 }
 pub async fn cat(
-    client: &Client,
+    library: &Library,
     query: &str,
     page: usize,
     format: &str,
     out: &mut dyn Write,
 ) -> Result<()> {
-    let item = client.resolve(query).await?;
-    let manifest = item.get_manifest().await?;
+    let item = resolve(library, query).await?;
+    let manifest = manifest(library, &item).await?;
     let bytes = match format {
-        "pdf" => pdf(client, &item, &manifest).await?,
-        "text" => Document::from_bytes(pdf(client, &item, &manifest).await?)?
-            .text(page as isize)?
-            .into_bytes(),
+        "pdf" => pdf(library, &item, &manifest).await?,
+        "text" => {
+            let document = open_pdf(pdf(library, &item, &manifest).await?, "opening PDF")?;
+            pdf_page(&document, page)
+                .and_then(|page| Ok(document.text(page)?))
+                .context("extracting text")?
+                .into_bytes()
+        }
         _ => {
-            let ids = page_ids(&item.get_content().await?);
+            let ids = page_ids(library, &item).await?;
             let id = native_page(&ids, page)?;
-            let bytes = strokes(client, &item, &manifest, id)
+            let bytes = strokes(library, &item, &manifest, id)
                 .await?
                 .ok_or_else(|| message(format!("no stroke data found for page {page} ({id})")))?;
             if format == "rm" {
                 bytes
             } else {
-                rmscene::render_rm_to_svg(&bytes, &Default::default())?.into_bytes()
+                rmscene::render_rm_to_svg(&bytes, &Default::default())
+                    .context("converting strokes to SVG")?
+                    .into_bytes()
             }
         }
     };
@@ -233,31 +263,52 @@ pub async fn cat(
     Ok(())
 }
 pub async fn render(
-    client: &Client,
+    library: &Library,
     query: &str,
     page: usize,
     dpi: i32,
     path: &Path,
 ) -> Result<()> {
-    let item = client.resolve(query).await?;
-    let manifest = item.get_manifest().await?;
-    let pdf = pdf(client, &item, &manifest).await?;
-    let ids = page_ids(&item.get_content().await?);
+    let item = resolve(library, query).await?;
+    let manifest = manifest(library, &item).await?;
+    let pdf = pdf(library, &item, &manifest).await?;
+    let ids = page_ids(library, &item).await?;
     let id = native_page(&ids, page)?;
-    let rm = strokes(client, &item, &manifest, id)
+    let rm = strokes(library, &item, &manifest, id)
         .await?
         .unwrap_or_default();
-    let png = remarkable_render::render_planner_page(
-        &pdf,
-        page as isize,
-        &rm,
-        if dpi <= 0 { 200 } else { dpi },
-    )?;
+    let png = page_png(&pdf, page, &rm, dpi).context("rendering page")?;
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
+        create_dirs(parent, "creating output directory")?;
     }
-    std::fs::write(path, png)?;
-    Ok(())
+    write_file(path, &png)
+}
+fn page_png(pdf: &[u8], page: usize, rm: &[u8], dpi: i32) -> Result<Vec<u8>> {
+    crate::pdfium::prepare()?;
+    Ok(remarkable_render::render_planner_page(
+        pdf,
+        page as isize,
+        rm,
+        dpi,
+    )?)
+}
+/// Resolves `.` and `..` lexically, as joined output paths are displayed.
+fn clean(path: &Path) -> PathBuf {
+    let mut clean = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => match clean.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    clean.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => clean.push(part),
+            },
+            part => clean.push(part),
+        }
+    }
+    clean
 }
 pub struct SyncOptions<'a> {
     pub output_dir: &'a Path,
@@ -266,52 +317,43 @@ pub struct SyncOptions<'a> {
     pub force: bool,
 }
 pub async fn sync(
-    client: &Client,
+    library: &Library,
     query: &str,
     options: SyncOptions<'_>,
     output: &Output,
     out: &mut dyn Write,
 ) -> Result<()> {
-    let item = client.resolve(query).await?;
-    let ids = page_ids(&item.get_content().await?);
-    let manifest = item.get_manifest().await?;
-    let pdf = if options.format == "png" && manifest.find_suffix(".pdf").is_some() {
-        pdf(client, &item, &manifest).await?
+    let item = resolve(library, query).await?;
+    let ids = page_ids(library, &item).await?;
+    let manifest = manifest(library, &item).await?;
+    let pdf = if options.format == "png" {
+        pdf(library, &item, &manifest).await?
     } else {
         Vec::new()
     };
-    let dir = options.output_dir.join(validation::safe_document_dir(
-        &item.metadata.visible_name,
-        &item.id,
-    ));
+    let name = validation::document_dir(&item.metadata.visible_name, &item.id).map_err(message)?;
+    let dir = clean(&options.output_dir.join(name));
     let mut results = Vec::new();
     for (index, id) in ids.iter().enumerate() {
         let path = dir.join(format!("page-{index:03}.{}", options.format));
-        if !options.force {
-            match std::fs::metadata(&path) {
-                Ok(_) => {
-                    results.push(("skipped", path));
-                    continue;
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.into()),
-            }
+        if !options.force && path.exists() {
+            results.push(("skipped", path));
+            continue;
         }
-        let rm = strokes(client, &item, &manifest, id)
-            .await?
+        let rm = strokes(library, &item, &manifest, id)
+            .await
+            .context(format!("downloading strokes for page {index}"))?
             .unwrap_or_default();
+        create_dirs(&dir, "creating document output directory")?;
         let bytes = match options.format {
             "rm" => rm,
-            "svg" => rmscene::render_rm_to_svg(&rm, &Default::default())?.into_bytes(),
-            _ => remarkable_render::render_planner_page(
-                &pdf,
-                index as isize,
-                &rm,
-                if options.dpi <= 0 { 200 } else { options.dpi },
-            )?,
+            "svg" => rmscene::render_rm_to_svg(&rm, &Default::default())
+                .context(format!("converting page {index} to SVG"))?
+                .into_bytes(),
+            _ => page_png(&pdf, index, &rm, options.dpi)
+                .context(format!("rendering page {index}"))?,
         };
-        std::fs::create_dir_all(&dir)?;
-        std::fs::write(&path, bytes)?;
+        write_file(&path, &bytes).context(format!("writing {}", path.display()))?;
         results.push(("written", path));
     }
     let (mut written, mut skipped) = (0, 0);
@@ -321,21 +363,20 @@ pub async fn sync(
         } else {
             skipped += 1
         };
-        let path = output.path(&path);
+        let path = printable_text(path.as_os_str().as_encoded_bytes());
         if output.mode == cli_command_kit::Mode::Agent {
-            writeln!(out, "{state}: {}", printable_text(path.as_bytes()))?;
+            writeln!(out, "{state}: {path}")?;
         } else {
             output.status(
                 out,
                 if state == "written" { "ok" } else { "info" },
                 &format!(
-                    "{} {}",
+                    "{} {path}",
                     if state == "written" {
                         "Synced"
                     } else {
-                        "Skipped existing"
-                    },
-                    printable_text(path.as_bytes())
+                        "Skipped unchanged"
+                    }
                 ),
             )?;
         }
@@ -351,19 +392,20 @@ pub async fn sync(
     Ok(())
 }
 pub async fn search(
-    client: &Client,
+    library: &Library,
     query: &str,
     text: &str,
     whole: bool,
     output: &Output,
     out: &mut dyn Write,
 ) -> Result<()> {
-    let item = client.resolve(query).await?;
-    let manifest = item.get_manifest().await?;
-    let doc = Document::from_bytes(pdf(client, &item, &manifest).await?)?;
+    let item = resolve(library, query).await?;
+    let manifest = manifest(library, &item).await?;
+    let doc = open_pdf(pdf(library, &item, &manifest).await?, "parsing PDF")?;
     let mut rows = Vec::new();
     for page in 0..doc.num_pages() {
-        if let Some(snippet) = crate::search::snippet(&doc.text(page as isize)?, text, whole) {
+        let page_text = doc.text(page as isize).context("searching PDF text")?;
+        if let Some(snippet) = crate::search::snippet(&page_text, text, whole) {
             rows.push(vec![page.to_string(), snippet]);
         }
     }
@@ -404,16 +446,16 @@ pub fn link_fields(link: &PageLink) -> Vec<String> {
     ]
 }
 pub async fn links(
-    client: &Client,
+    library: &Library,
     query: &str,
     page: usize,
     output: &Output,
     out: &mut dyn Write,
 ) -> Result<()> {
-    let item = client.resolve(query).await?;
-    let manifest = item.get_manifest().await?;
-    let doc = Document::from_bytes(pdf(client, &item, &manifest).await?)?;
-    let links = doc.links(page as isize)?;
+    let item = resolve(library, query).await?;
+    let manifest = manifest(library, &item).await?;
+    let doc = open_pdf(pdf(library, &item, &manifest).await?, "parsing PDF")?;
+    let links = doc.links(pdf_page(&doc, page)?)?;
     let rows = links.iter().map(link_fields).collect::<Vec<_>>();
     if output.mode == cli_command_kit::Mode::Agent {
         output.table(out, &[], &rows)?;
@@ -429,8 +471,8 @@ pub async fn links(
     Ok(())
 }
 pub fn stroke_inspect(path: &Path, output: &Output, out: &mut dyn Write) -> Result<()> {
-    let bytes = std::fs::read(path)?;
-    let scene = rmscene::parse(&bytes)?;
+    let bytes = read_file(path)?;
+    let scene = rmscene::parse(&bytes).context("parsing stroke file")?;
     let mut tools = BTreeMap::<String, usize>::new();
     let mut colors = BTreeMap::<String, usize>::new();
     let mut points = 0;
@@ -442,7 +484,7 @@ pub fn stroke_inspect(path: &Path, output: &Output, out: &mut dyn Write) -> Resu
         *colors.entry(line.color.to_string()).or_default() += 1;
     }
     let mut pairs = vec![
-        ("File".to_string(), output.path(path)),
+        ("File".to_string(), path.display().to_string()),
         ("File Size".into(), format!("{} bytes", bytes.len())),
         ("Total Blocks".into(), scene.blocks.len().to_string()),
         ("Lines".into(), lines.to_string()),
@@ -480,16 +522,13 @@ pub fn stroke_export(
         options.width_pt = width;
         options.height_pt = height;
     }
-    let svg = rmscene::render_rm_to_svg(&std::fs::read(path)?, &options)?;
+    let svg = rmscene::render_rm_to_svg(&read_file(path)?, &options)?;
     if destination.is_empty() {
         out.write_all(svg.as_bytes())?;
     } else {
-        std::fs::write(destination, svg)?;
-        output.status(
-            out,
-            "ok",
-            &format!("Exported SVG to {}", output.path(Path::new(destination))),
-        )?;
+        write_file(Path::new(destination), svg.as_bytes())
+            .context(format!("writing SVG output to {destination}"))?;
+        output.status(out, "ok", &format!("Exported SVG to {destination}"))?;
     }
     Ok(())
 }

@@ -1,3 +1,4 @@
+use remarkable_cli::library::Library;
 use remarkable_cloud::{
     Client, ClientOptions, Config, Endpoints, FileUpdate, RootState, SchemaEntry, content_hash,
     encode_cloud_manifest,
@@ -258,8 +259,11 @@ impl Cloud {
         }
         cloud
     }
-    pub fn client(&self) -> Client {
-        Client::new(ClientOptions {
+    pub fn client(&self) -> Library {
+        self.library(None)
+    }
+    pub fn library(&self, cache: Option<std::path::PathBuf>) -> Library {
+        let client = Client::new(ClientOptions {
             config: Config {
                 device_token: "fake-device".into(),
                 user_token: "fake-user".into(),
@@ -273,7 +277,8 @@ impl Cloud {
             auto_renew: false,
             ..Default::default()
         })
-        .unwrap()
+        .unwrap();
+        Library::new(client, cache)
     }
     pub fn config(&self, path: &std::path::Path) {
         Config {

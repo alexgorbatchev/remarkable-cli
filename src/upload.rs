@@ -1,15 +1,16 @@
 use crate::{
-    error::{Error, Result, message},
+    error::{Error, Result, ResultExt, message, read_file, settled},
     import, json,
+    library::{self, Library, missing},
     output::Output,
     snapshot, validation,
 };
 use remarkable_cloud::{
-    Client, CreateDocumentOptions, CreateResult, ErrorKind, FileUpdate, ItemMetadata, RootState,
-    UpdateState, content_hash, parse_manifest,
+    CreateDocumentOptions, CreateResult, FileUpdate, ItemMetadata, RootState, UpdateState,
+    content_hash,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
     io::Write,
@@ -18,23 +19,54 @@ use std::{
 };
 pub const PENDING: &str = "pending-tablet-initialization";
 pub const INITIALIZED: &str = "initialized";
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct UploadFile {
     pub name: String,
     pub sha256: String,
     pub size: i64,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// Recovery evidence. It holds no credentials and survives an uncertain commit.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Evidence {
     pub version: i32,
     pub title: String,
     pub folder: String,
     pub pages: usize,
     pub native_pages: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// The author of initialized native page records.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub author_uuid: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub page_ids: Vec<String>,
+    #[serde(deserialize_with = "create_result")]
     pub result: CreateResult,
     pub files: Vec<UploadFile>,
+}
+/// Reads a recorded result whose fields may be absent.
+fn create_result<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<CreateResult, D::Error> {
+    #[derive(Default, Deserialize)]
+    #[serde(default, rename_all = "camelCase")]
+    struct Recorded {
+        state: UpdateState,
+        id: String,
+        document_hash: String,
+        root_hash: String,
+        generation: i64,
+        uploaded: Vec<String>,
+    }
+    let recorded = Recorded::deserialize(deserializer)?;
+    Ok(CreateResult {
+        state: recorded.state,
+        id: recorded.id,
+        document_hash: recorded.document_hash,
+        root_hash: recorded.root_hash,
+        generation: recorded.generation,
+        uploaded: recorded.uploaded,
+    })
 }
 pub struct Options<'a> {
     pub title: &'a str,
@@ -51,7 +83,7 @@ pub fn now_millis() -> u128 {
 pub fn page_order(pages: usize) -> Result<Vec<String>> {
     if !(1..=816).contains(&pages) {
         return Err(message(format!(
-            "--initialize-pages supports PDFs of 1 to 816 pages; this PDF has {pages}"
+            "--initialize-pages supports PDFs of 1 to 816 pages, the longest native page order verified from tablet-initialized documents; this PDF has {pages}"
         )));
     }
     let mut order = Vec::new();
@@ -70,7 +102,7 @@ pub fn page_order(pages: usize) -> Result<Vec<String>> {
     order.truncate(pages);
     Ok(order)
 }
-pub fn files(id: &str, pdf: Vec<u8>, evidence: &Evidence, author: &str) -> Result<Vec<FileUpdate>> {
+pub fn files(id: &str, pdf: Vec<u8>, evidence: &Evidence) -> Result<Vec<FileUpdate>> {
     validate_native_pages(evidence, id)?;
     let now = now_millis().to_string();
     let metadata = json!({"type":"DocumentType","visibleName":evidence.title,"parent":evidence.folder,"deleted":false,"pinned":false,"createdTime":now,"lastModified":now,"lastOpened":"0","lastOpenedPage":0});
@@ -80,7 +112,7 @@ pub fn files(id: &str, pdf: Vec<u8>, evidence: &Evidence, author: &str) -> Resul
         let order = page_order(evidence.pages)?;
         let rows=evidence.page_ids.iter().enumerate().map(|(i,id)|json!({"id":id,"idx":{"timestamp":"1:2","value":order[i]},"redir":{"timestamp":"1:2","value":i},"template":{"timestamp":"1:2","value":"Blank"}})).collect::<Vec<_>>();
         content["formatVersion"] = json!(2);
-        content["cPages"] = json!({"original":{"timestamp":"1:1","value":evidence.pages},"pages":rows,"uuids":[{"first":author,"second":1}]});
+        content["cPages"] = json!({"original":{"timestamp":"1:1","value":evidence.pages},"pages":rows,"uuids":[{"first":evidence.author_uuid,"second":1}]});
         let object = content.as_object_mut().expect("constructed content object");
         object.remove("pages");
         object.remove("originalPageCount");
@@ -98,37 +130,37 @@ pub fn files(id: &str, pdf: Vec<u8>, evidence: &Evidence, author: &str) -> Resul
         },
         FileUpdate {
             name: format!("{id}.metadata"),
-            data: serde_json::to_vec(&metadata)?,
+            data: json::compact(&metadata)?,
         },
         FileUpdate {
             name: format!("{id}.content"),
-            data: serde_json::to_vec(&content)?,
+            data: json::compact(&content)?,
         },
     ])
 }
-pub async fn preflight(client: &Client, title: &str, folder: &str) -> Result<RootState> {
-    let (root, manifest) = snapshot::root(client).await?;
+pub async fn preflight(library: &Library, title: &str, folder: &str) -> Result<RootState> {
+    let (root, manifest) = snapshot::root(library)
+        .await
+        .context("reading upload root snapshot")?;
     let mut metadata = HashMap::new();
     for entry in manifest.entries.iter().filter(|e| e.id != ".") {
-        let bytes = client
-            .get_blob_fresh(&entry.hash, &format!("{}.docSchema", entry.id))
-            .await?;
-        let files = parse_manifest(
-            std::str::from_utf8(&bytes).map_err(|e| message(e.to_string()))?,
-            &entry.hash,
-        )?;
-        snapshot::validate_manifest(&files)?;
+        let files = library
+            .fresh_manifest(&entry.hash, &format!("{}.docSchema", entry.id))
+            .await
+            .context(format!("reading upload preflight item {}", entry.id))?;
         let meta = files
             .find(&format!("{}.metadata", entry.id))
-            .ok_or_else(|| message("upload preflight item has no metadata"))?;
-        let bytes = client.get_blob_fresh(&meta.hash, &meta.id).await?;
-        if content_hash(&bytes) != meta.hash {
-            return Err(message("upload preflight metadata checksum mismatch"));
-        }
-        let item: ItemMetadata = json::decode(&bytes)?;
+            .ok_or_else(|| {
+                message(format!(
+                    "upload preflight item {} has no metadata",
+                    entry.id
+                ))
+            })?;
+        let bytes = library.fresh(&meta.hash, &meta.id).await?;
+        let item: ItemMetadata = library::decode(&bytes).context("reading upload metadata")?;
         if !item.deleted && item.parent == folder && item.visible_name == title {
             return Err(message(format!(
-                "title {title:?} already exists in destination folder ({})",
+                "title {title:?} already exists in destination folder ({}); choose a distinct title",
                 entry.id
             )));
         }
@@ -138,31 +170,36 @@ pub async fn preflight(client: &Client, title: &str, folder: &str) -> Result<Roo
     let mut seen = HashSet::new();
     while !current.is_empty() {
         if !seen.insert(current) {
-            return Err(message(
-                "destination folder has a cycle in its parent chain",
-            ));
+            return Err(message(format!(
+                "destination folder {folder} has a cycle in its parent chain"
+            )));
         }
-        let item = metadata
-            .get(current)
-            .ok_or_else(|| remarkable_cloud::Error::Domain {
-                kind: ErrorKind::ItemNotFound,
-                message: "destination folder or ancestor not found".into(),
-            })?;
-        if item.item_type != "CollectionType" {
-            return Err(message(
-                "destination folder or ancestor is not a collection",
-            ));
+        let described = if current == folder {
+            format!("destination folder {folder}")
+        } else {
+            format!("destination folder {folder} ancestor {current}")
+        };
+        let item = metadata.get(current).ok_or_else(|| {
+            let text = format!("{described} not found");
+            Error::Context(format!("{text}: item not found"), Box::new(missing(text)))
+        })?;
+        if current == folder && item.item_type != "CollectionType" {
+            return Err(message(format!("{described} is not a collection")));
         }
         if item.deleted || item.parent == "trash" {
-            return Err(message("destination folder is deleted or in trash"));
+            return Err(message(format!(
+                "destination folder {folder} is deleted or in trash"
+            )));
+        }
+        if item.item_type != "CollectionType" {
+            return Err(message(format!("{described} is not a collection")));
         }
         current = &item.parent;
     }
     Ok(root)
 }
 pub fn write_evidence(path: &Path, evidence: &Evidence, exclusive: bool) -> Result<()> {
-    let mut bytes = serde_json::to_vec_pretty(evidence)?;
-    bytes.push(b'\n');
+    let bytes = json::pretty(evidence)?;
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -175,20 +212,36 @@ pub fn write_evidence(path: &Path, evidence: &Evidence, exclusive: bool) -> Resu
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let mut file = options.open(path)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
+        let mut file = options
+            .open(path)
+            .context(format!("creating upload evidence: open {}", path.display()))?;
+        file.write_all(&bytes).context("writing upload evidence")?;
+        file.sync_all().context("syncing upload evidence")?;
     } else {
-        let mut file = tempfile::NamedTempFile::new_in(parent)?;
-        file.write_all(&bytes)?;
-        file.as_file().sync_all()?;
-        file.persist(path).map_err(|e| Error::Io(e.error))?;
+        // Recovery evidence stays readable by its owner only.
+        let mut file = tempfile::Builder::new()
+            .prefix(".remarkable-upload-")
+            .suffix(".json")
+            .tempfile_in(parent)
+            .context("creating upload evidence")?;
+        file.write_all(&bytes).context("writing upload evidence")?;
+        file.as_file()
+            .sync_all()
+            .context("syncing upload evidence")?;
+        file.persist(path)
+            .map_err(|e| e.error)
+            .context("publishing upload evidence")?;
     }
-    std::fs::File::open(parent)?.sync_all()?;
+    // Windows has no directory flush.
+    #[cfg(unix)]
+    std::fs::File::open(parent)
+        .and_then(|directory| directory.sync_all())
+        .context("syncing evidence directory")?;
     Ok(())
 }
 pub fn read_evidence(path: &Path) -> Result<Evidence> {
-    let evidence: Evidence = json::decode(&std::fs::read(path)?)?;
+    let data = read_file(path).context("reading upload evidence")?;
+    let evidence: Evidence = library::decode(&data).context("decoding upload evidence")?;
     validate_evidence(&evidence)?;
     Ok(evidence)
 }
@@ -225,22 +278,40 @@ fn validate_native_pages(e: &Evidence, document_id: &str) -> Result<()> {
         return Err(message("upload requires at least one PDF page"));
     }
     match e.native_pages.as_str() {
-        PENDING if e.page_ids.is_empty() => {}
+        PENDING if e.page_ids.is_empty() && e.author_uuid.is_empty() => {}
+        PENDING => {
+            return Err(message(format!(
+                "upload evidence records native identities for {PENDING} pages"
+            )));
+        }
         INITIALIZED => {
             page_order(e.pages)?;
-            if e.page_ids.len() != e.pages {
-                return Err(message("upload evidence native page count differs"));
+            if validation::uuid(&e.author_uuid).is_err() || e.author_uuid == document_id {
+                return Err(message(
+                    "upload evidence has missing or invalid author UUID",
+                ));
             }
-            let mut seen = HashSet::from([document_id]);
-            for id in &e.page_ids {
+            if e.page_ids.len() != e.pages {
+                return Err(message(format!(
+                    "upload evidence records {} native page IDs for {} pages",
+                    e.page_ids.len(),
+                    e.pages
+                )));
+            }
+            let mut seen = HashSet::from([document_id, e.author_uuid.as_str()]);
+            for (index, id) in e.page_ids.iter().enumerate() {
                 if validation::uuid(id).is_err() || !seen.insert(id) {
-                    return Err(message(
-                        "upload evidence has invalid or duplicate native page UUID",
-                    ));
+                    return Err(message(format!(
+                        "upload evidence native page {index} has a missing, duplicate, or invalid UUID"
+                    )));
                 }
             }
         }
-        _ => return Err(message("upload evidence has invalid native_pages state")),
+        state => {
+            return Err(message(format!(
+                "upload evidence has unknown native_pages {state:?}"
+            )));
+        }
     }
     Ok(())
 }
@@ -261,7 +332,7 @@ pub fn print(e: &Evidence, path: &Path, output: &Output, out: &mut dyn Write) ->
             ("document_hash", e.result.document_hash.clone()),
             ("root_hash", e.result.root_hash.clone()),
             ("generation", e.result.generation.to_string()),
-            ("evidence", output.path(path)),
+            ("evidence", path.display().to_string()),
             ("native_pages", e.native_pages.clone()),
             (
                 "next_step",
@@ -275,15 +346,18 @@ pub fn print(e: &Evidence, path: &Path, output: &Output, out: &mut dyn Write) ->
     Ok(())
 }
 pub async fn upload(
-    client: &Client,
+    library: &Library,
     path: &Path,
     options: Options<'_>,
     output: &Output,
     out: &mut dyn Write,
     commit: &crate::runtime::CommitProgress,
 ) -> Result<()> {
-    let pdf = std::fs::read(path)?;
-    let pages = remarkable_render::Document::from_bytes(pdf.clone())?.num_pages();
+    let pdf = read_file(path).context("reading upload PDF")?;
+    crate::pdfium::prepare()?;
+    let pages = remarkable_render::Document::from_bytes(pdf.clone())
+        .context("validating upload PDF")?
+        .num_pages();
     if pages == 0 {
         return Err(message("upload PDF has no pages"));
     }
@@ -301,6 +375,11 @@ pub async fn upload(
             PENDING
         }
         .into(),
+        author_uuid: if options.initialize_pages {
+            uuid::Uuid::new_v4().to_string()
+        } else {
+            String::new()
+        },
         page_ids: if options.initialize_pages {
             (0..pages)
                 .map(|_| uuid::Uuid::new_v4().to_string())
@@ -311,9 +390,9 @@ pub async fn upload(
         result: CreateResult::default(),
         files: vec![],
     };
-    let root = preflight(client, options.title, options.folder).await?;
+    let root = preflight(library, options.title, options.folder).await?;
     let id = uuid::Uuid::new_v4().to_string();
-    let files = files(&id, pdf, &evidence, &uuid::Uuid::new_v4().to_string())?;
+    let files = files(&id, pdf, &evidence)?;
     evidence.result = CreateResult {
         id: id.clone(),
         generation: root.generation,
@@ -328,7 +407,8 @@ pub async fn upload(
         })
         .collect();
     write_evidence(options.evidence, &evidence, true)?;
-    let result = client
+    let result = library
+        .client()
         .create_document_with_progress(
             &CreateDocumentOptions {
                 id,
@@ -354,6 +434,7 @@ pub async fn upload(
         }
         Err(failure) => {
             evidence.result = failure.progress;
+            evidence.result.state = settled(evidence.result.state, &failure.error);
             Some(Error::from(failure.error))
         }
     };
@@ -371,49 +452,100 @@ pub async fn upload(
     };
     import::finish(evidence.result.state, error, final_error)
 }
+/// Compares freshly downloaded content with the identities recorded before the commit.
 pub fn check_identity(e: &Evidence, bytes: &[u8]) -> Result<()> {
-    let fields = json::object(bytes)?;
-    let ids = json::page_ids(&fields)?;
-    if ids != e.page_ids
-        || !matches!(json::value(&fields, "pages")?, Value::Null)
-        || json::value(&fields, "pageCount")? != json!(e.pages)
-    {
-        return Err(message("upload recovery native page identity differs"));
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Author {
+        first: String,
+        second: i64,
     }
-    let content = json::value(&fields, "cPages")?;
-    let pages = content["pages"]
-        .as_array()
-        .ok_or_else(|| message("missing native pages"))?;
-    for (i, page) in pages.iter().enumerate() {
-        if page.get("deleted").is_some() || page["redir"]["value"] != json!(i) {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Authors {
+        uuids: Vec<Author>,
+    }
+    #[derive(Default, Deserialize)]
+    #[serde(default, rename_all = "camelCase")]
+    struct Native {
+        c_pages: Authors,
+    }
+    let content: library::Content = library::decode(bytes).context("decoding uploaded content")?;
+    let native: Native = library::decode(bytes).context("decoding native author identity")?;
+    if !matches!(native.c_pages.uuids.as_slice(), [author] if author.first == e.author_uuid && author.second == 1)
+    {
+        return Err(message("upload recovery native author identity differs"));
+    }
+    let pages = &content.c_pages.pages;
+    if !content.pages.is_empty()
+        || usize::try_from(content.page_count) != Ok(e.pages)
+        || pages.len() != e.page_ids.len()
+    {
+        return Err(message(format!(
+            "upload recovery native page identity differs: {} native pages for {} recorded page IDs",
+            pages.len(),
+            e.page_ids.len()
+        )));
+    }
+    for (index, (page, id)) in pages.iter().zip(&e.page_ids).enumerate() {
+        let redirected = page
+            .redir
+            .as_ref()
+            .is_some_and(|redir| usize::try_from(redir.value) == Ok(index));
+        if page.id != *id || !redirected || page.deleted.is_some() {
             return Err(message(format!(
-                "upload recovery native page identity differs at page {i}"
+                "upload recovery native page identity differs at page {index}"
             )));
         }
     }
     Ok(())
 }
-pub async fn check(client: &Client, e: &mut Evidence) -> Result<()> {
-    let (root, manifest) = snapshot::root(client).await?;
-    let document = snapshot::read(client, &manifest, &e.result.id).await?;
-    if document.hash != e.result.document_hash || document.files.len() != e.files.len() {
-        return Err(message(
-            "upload recovery document association or file set differs",
-        ));
+/// Confirms a recorded upload through fresh reads only.
+pub async fn check(library: &Library, e: &mut Evidence) -> Result<()> {
+    let (root, manifest) = snapshot::root(library).await?;
+    let id = e.result.id.clone();
+    let entry = manifest.find(&id).ok_or_else(|| {
+        missing(format!(
+            "upload UUID {id} is absent from the current root snapshot; retain evidence and inspect before retrying"
+        ))
+    })?;
+    if entry.hash != e.result.document_hash {
+        return Err(message(format!(
+            "upload UUID {id} has a changed document hash; inspect it before retrying"
+        )));
+    }
+    let files = library
+        .fresh_manifest(&entry.hash, &format!("{id}.docSchema"))
+        .await?;
+    if files.entries.len() != e.files.len() {
+        return Err(message("upload recovery file set differs"));
     }
     for file in &e.files {
-        let entry = document
-            .manifest
+        let entry = files
             .find(&file.name)
-            .ok_or_else(|| message("upload recovery file missing"))?;
-        if entry.hash != file.sha256 || entry.size != file.size {
-            return Err(message("upload recovery file association differs"));
+            .filter(|entry| entry.hash == file.sha256 && entry.size == file.size)
+            .ok_or_else(|| {
+                message(format!(
+                    "upload recovery file association differs: {}",
+                    file.name
+                ))
+            })?;
+        let data = library.fresh(&entry.hash, &entry.id).await?;
+        if content_hash(&data) != file.sha256 || data.len() as i64 != file.size {
+            return Err(message(format!(
+                "fresh upload recovery bytes differ: {}",
+                file.name
+            )));
         }
-        if file.name == format!("{}.content", e.result.id) && e.native_pages == INITIALIZED {
-            check_identity(e, &document.files[&file.name])?;
+        if file.name == format!("{id}.content") && e.native_pages == INITIALIZED {
+            check_identity(e, &data)?;
         }
     }
-    snapshot::guard(client, &root).await?;
+    if library.root_state().await? != root {
+        return Err(message(
+            "cloud root changed during recovery; run upload-check again",
+        ));
+    }
     e.result.state = UpdateState::Verified;
     Ok(())
 }

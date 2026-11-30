@@ -4,9 +4,13 @@ description: Use when operating the remarkable CLI for cloud documents, native h
 author: alexgorbatchev
 metadata:
   created_on: 2026-09-30 09:29
-  last_modified: 2026-11-22 14:18
+  last_modified: 2026-11-30 14:00
   status: current
 ---
+
+Background-PDF operations (`doc search`, `doc links`, `doc cat --format pdf|text`,
+`doc render`, and PNG `doc sync`) use the document's PDF attachment and fail with
+the document ID when it is absent. Native stroke export remains available independently.
 
 ## Execution rules
 
@@ -18,8 +22,8 @@ global flags (`global` reference); groups print help.
 - Resolve documents with `doc list` and prefer IDs; quote names and queries with
   spaces. `<id-or-name>` accepts an ID, an exact case-sensitive display name, or a
   slash-separated folder/document path. A name or path segment matching several
-  live items fails; stderr then tables `ID`, `FOLDER` (path from `/`), `REACHABLE`.
-  `no` means no path reaches it (an ancestor is trashed, deleted, missing, a
+  live items fails; deleted/trashed descendants are excluded. Stderr then tables `ID`, `FOLDER` (path from `/`), `REACHABLE`.
+  `no` means no path reaches it (an ancestor is missing, a
   document, or looped); `FOLDER` then lists only live folders below that, or `-`.
   Pass the chosen document's ID; find one in a folder with `doc list --folder <ID>`.
 - Search, `--page`, mappings, and link targets use 0-based indexes (tablet/PDF page - 1).
@@ -35,7 +39,8 @@ global flags (`global` reference); groups print help.
 - A failure writes its error message to stderr once, without trailing whitespace,
   prefixed `ERR: ` in agent mode or `[ERROR] ` in human mode. Invocation errors
   print the command's usage screen before that message: unknown flags, wrong
-  argument counts, missing required flags, and values rejected without cloud or
+  argument counts, missing required flags, unparseable flag values (such as
+  `--page abc` or `--initialize-pages=maybe`), and values rejected without cloud or
   file access (`--format`, negative `--page`, empty `doc sync` `--output-dir`,
   empty `doc render`/`doc archive` `--output`, empty paths (`stroke inspect`,
   `stroke export`, `doc upload`, `doc upload-check`), empty `--mapping`, upload
@@ -46,7 +51,7 @@ global flags (`global` reference); groups print help.
 - Obtain the user's code before pairing, which overwrites credentials.
   Keep tokens private; cloud commands can renew and persist credentials.
   When the cloud rejects credentials or a pairing code, or the credentials file
-  holds no token, the error ends with `: run 'remarkable auth pair <code>' with a new code from https://my.remarkable.com/device/desktop/connect`.
+  is missing or holds no token, the error ends with `: run 'remarkable auth pair <code>' with a new code from https://my.remarkable.com/device/desktop/connect`.
 - Use `doc render` for PNG pages with backgrounds and strokes; `doc cat` SVG and
   `stroke export` hold strokes only. Text extraction and search read PDF text layers.
 - `doc sync` skips solely by path existence. Use `--force` after cloud or DPI
@@ -66,9 +71,8 @@ global flags (`global` reference); groups print help.
 | `6` | A write sent its root commit (`commit-unknown`, `committed`): inspect fresh evidence before recovery or further creation. |
 
 With several causes: 6, then 4, 5, 3. `staged` and other write failures exit by cause.
-Status 2 is unassigned. An unrecovered Rust panic exits 101.
-An unsuccessful proxy CONNECT response can exit 1 because the native transport
-does not expose its HTTP status; DNS and ordinary connection failures exit 5.
+Status 2 is never used. An unrecovered panic exits 101. A proxy that refuses CONNECT
+can exit 1 because its HTTP status is not available.
 
 ## Write states
 
@@ -93,7 +97,7 @@ command below. `remarkable skill reference list` lists every topic with its comm
 
 | Print with | Read before |
 | --- | --- |
-| `AGENT=1 remarkable skill reference cat auth` | `auth`, `auth pair`, `auth status`, `auth token`, `status`: pairing, credentials, connectivity, bearer tokens. |
+| `AGENT=1 remarkable skill reference cat auth` | `auth`, `auth pair`, `auth status`, `auth token`: pairing, credentials, connectivity, bearer tokens. |
 | `AGENT=1 remarkable skill reference cat completion` | `completion`, `completion bash`, `completion zsh`, `completion fish`, `completion powershell`: shell completion scripts. |
 | `AGENT=1 remarkable skill reference cat documents` | `doc`, `doc list`, `doc tree`, `doc inspect`, `doc search`, `doc links`: finding documents, page counts, PDF text search, hyperlinks. |
 | `AGENT=1 remarkable skill reference cat global` | `remarkable` and `help`: global flags, credential and cache locations, environment variables, HTTP timeouts, retries, redirects. |
@@ -152,4 +156,4 @@ remarkable doc import 44444444-4444-4444-8444-444444444444 --mapping import-map.
 
 ## Contributing fixes
 
-When `remarkable` hits a verified bug or diverges from this skill, automatically file a PR (or an issue if unfixable) on `https://github.com/alexgorbatchev/remarkable-cli-rust` after checking for duplicates, redacting caller data and secrets, then continue the user's task.
+When `remarkable` hits a verified bug or diverges from this skill, automatically file a PR (or an issue if unfixable) on `https://github.com/alexgorbatchev/remarkable-cli` after checking for duplicates, redacting caller data and secrets, then continue the user's task.

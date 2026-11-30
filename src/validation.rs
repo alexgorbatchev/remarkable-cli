@@ -31,6 +31,13 @@ pub fn title(value: &str) -> std::result::Result<String, String> {
         Ok(value.into())
     }
 }
+pub fn evidence(value: &str) -> std::result::Result<String, String> {
+    if value.is_empty() {
+        Err("upload evidence path is required".into())
+    } else {
+        Ok(value.into())
+    }
+}
 pub fn query(value: &str) -> std::result::Result<String, String> {
     if value.trim().is_empty() {
         Err("query must not be empty or only whitespace".into())
@@ -54,7 +61,9 @@ pub fn cat_format(value: &str) -> std::result::Result<String, String> {
     if ["pdf", "text", "rm", "svg"].contains(&value.as_str()) {
         Ok(value)
     } else {
-        Err("unsupported format (choose from: pdf, text, rm, svg)".into())
+        Err(format!(
+            "unsupported format {value:?} (choose from: pdf, text, rm, svg)"
+        ))
     }
 }
 pub fn sync_format(value: &str) -> std::result::Result<String, String> {
@@ -63,61 +72,39 @@ pub fn sync_format(value: &str) -> std::result::Result<String, String> {
     } else if ["png", "svg", "rm"].contains(&value) {
         Ok(value.into())
     } else {
-        Err("unsupported format (choose from: png, svg, rm)".into())
+        Err(format!(
+            "unsupported format {value:?} (choose from: png, svg, rm)"
+        ))
     }
 }
 pub fn index(value: &str) -> std::result::Result<usize, String> {
-    let (negative, value) = value
-        .strip_prefix('-')
-        .map_or((false, value), |v| (true, v));
-    let value = if negative {
-        value
-    } else {
-        value.strip_prefix('+').unwrap_or(value)
-    };
-    let (radix, digits) = if let Some(value) = value
-        .strip_prefix("0x")
-        .or_else(|| value.strip_prefix("0X"))
-    {
-        (16, value)
-    } else if let Some(value) = value
-        .strip_prefix("0b")
-        .or_else(|| value.strip_prefix("0B"))
-    {
-        (2, value)
-    } else if let Some(value) = value
-        .strip_prefix("0o")
-        .or_else(|| value.strip_prefix("0O"))
-    {
-        (8, value)
-    } else if value.len() > 1 && value.starts_with('0') {
-        (8, &value[1..])
-    } else {
-        (10, value)
-    };
-    if digits.is_empty()
-        || digits.ends_with('_')
-        || digits.contains("__")
-        || (radix == 10 && digits.starts_with('_'))
-    {
-        return Err("page index must be a nonnegative integer".into());
+    match usize::try_from(crate::numbers::integer(value)?) {
+        Ok(index) => Ok(index),
+        Err(_) => Err("page index must be 0 or greater".into()),
     }
-    let digits = digits.replace('_', "");
-    if !digits.starts_with(|ch: char| ch.is_ascii_hexdigit()) {
-        return Err("page index must be a nonnegative integer".into());
-    }
-    usize::from_str_radix(&digits, radix)
-        .ok()
-        .filter(|index| *index <= isize::MAX as usize && (!negative || *index == 0))
-        .ok_or_else(|| "page index must be a nonnegative integer".into())
 }
-pub fn safe_document_dir(title: &str, id: &str) -> String {
+/// The directory name `doc sync` exports a document into.
+pub fn document_dir(title: &str, id: &str) -> std::result::Result<String, String> {
     let value = title.replace(['/', '\\'], "-").trim().to_string();
-    if value.is_empty() || value == "." || value == ".." {
-        id.into()
-    } else {
-        value
+    if value.is_empty() || value == "." || value == ".." || value.contains('\0') || !local(&value) {
+        return Err(format!(
+            "document {id:?} has an invalid output directory name {title:?}"
+        ));
     }
+    Ok(value)
+}
+/// Windows names a device or drive with some file names.
+fn local(name: &str) -> bool {
+    if !cfg!(windows) {
+        return true;
+    }
+    let stem = name.split(['.', ' ']).next().unwrap_or_default();
+    let stem = stem.to_ascii_uppercase();
+    let numbered = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|n| n.chars().count() == 1 && "123456789\u{b9}\u{b2}\u{b3}".contains(n));
+    !(name.contains(':') || numbered || ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str()))
 }
 pub fn safe_native_path(value: &str) -> bool {
     !value.is_empty()

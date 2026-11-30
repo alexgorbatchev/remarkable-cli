@@ -2,7 +2,7 @@ use crate::{
     archive, commands,
     config::Options,
     doc,
-    error::{Error, Result, after_commit, message},
+    error::{Error, Result, ResultExt, after_commit, message},
     import,
     output::Output,
     settings, upload,
@@ -77,10 +77,15 @@ pub async fn execute(
         }
     };
     if b(&matches, "version") {
-        return if writeln!(out, "dev").is_ok() { 0 } else { 1 };
+        let version = env!("CARGO_PKG_VERSION");
+        return if writeln!(out, "{version}").is_ok() {
+            0
+        } else {
+            1
+        };
     }
-    if matches.subcommand().is_none() {
-        return if write!(out, "{}", command.render_long_help()).is_ok() {
+    if let Some(group) = selected_group(&mut command, &matches) {
+        return if write!(out, "{}", group.render_long_help()).is_ok() {
             0
         } else {
             1
@@ -110,13 +115,7 @@ pub async fn execute(
         no_cache: b(&matches, "no-cache"),
     };
     if options.debug {
-        let _ = tracing_subscriber::fmt()
-            .with_env_filter("remarkable_cloud::http=debug")
-            .with_target(false)
-            .without_time()
-            .with_ansi(false)
-            .with_writer(std::io::stderr)
-            .try_init();
+        crate::trace::start();
     }
     let seconds = timeout(&matches);
     let progress = CommitProgress::default();
@@ -142,6 +141,17 @@ pub async fn execute(
             let _ = report(&error, &output, err);
             status
         }
+    }
+}
+/// The command group selected without a subcommand, whose help is printed.
+fn selected_group<'a>(
+    command: &'a mut clap::Command,
+    matches: &ArgMatches,
+) -> Option<&'a mut clap::Command> {
+    match matches.subcommand() {
+        Some((name, matches)) => selected_group(command.find_subcommand_mut(name)?, matches),
+        None if command.get_name() != "skill" && command.has_subcommands() => Some(command),
+        None => None,
     }
 }
 fn report_parse(mut error: clap::Error, mode: Mode, out: &mut dyn Write) -> std::io::Result<()> {
@@ -174,7 +184,7 @@ pub async fn with_deadline(
 fn timeout(m: &ArgMatches) -> u64 {
     match m.subcommand() {
         Some(("auth", auth)) if auth.subcommand_name() == Some("pair") => 20,
-        Some(("auth", _)) | Some(("status", _)) => 15,
+        Some(("auth", _)) => 15,
         Some(("doc", doc)) => match doc.subcommand_name() {
             Some("list" | "inspect") => 25,
             Some("render") => 45,
@@ -189,12 +199,8 @@ pub fn report(error: &Error, output: &Output, out: &mut dyn Write) -> Result<()>
         .to_string()
         .trim_end_matches(char::is_whitespace)
         .to_string();
-    if error.exit_status() == 4 && !matches!(error, Error::Credentials(_)) {
+    if error.needs_pairing() {
         text.push_str(": run 'remarkable auth pair <code>' with a new code from https://my.remarkable.com/device/desktop/connect");
-    }
-    if let Some(home) = dirs::home_dir() {
-        let home = home.to_string_lossy();
-        text = text.replace(&format!("{home}/"), "~/");
     }
     output.status(out, "error", &text)?;
     fn ambiguous(error: &Error) -> Option<&remarkable_cloud::AmbiguousNameError> {
@@ -244,7 +250,7 @@ pub async fn dispatch(
             Some(("install", _)) => {
                 let skill_options = HelpOptions {
                     skill: Some(
-                        SkillSource::new("alexgorbatchev/remarkable-cli-rust", "main")
+                        SkillSource::new("alexgorbatchev/remarkable-cli", "main")
                             .expect("the fixed skill source names a GitHub repository"),
                     ),
                     ..HelpOptions::default()
@@ -323,7 +329,6 @@ pub async fn dispatch(
             )
             .await
         }
-        Some(("status", args)) => auth_command("status", args, options, output, out).await,
         Some(("doc", doc)) => {
             let (verb, args) = doc
                 .subcommand()
@@ -352,7 +357,7 @@ pub async fn dispatch(
             } else {
                 None
             };
-            let client = options.client(false)?;
+            let client = options.library()?;
             let query = s(args, "id-or-name");
             match verb {
                 "list" => {
@@ -371,10 +376,10 @@ pub async fn dispatch(
                             .into_iter()
                             .map(|i| {
                                 vec![
-                                    i.id,
-                                    i.metadata.visible_name,
-                                    i.metadata.item_type,
-                                    i.metadata.last_modified,
+                                    i.id.clone(),
+                                    i.metadata.visible_name.clone(),
+                                    i.metadata.item_type.clone(),
+                                    i.metadata.last_modified.clone(),
                                 ]
                             })
                             .collect::<Vec<_>>(),
@@ -383,7 +388,11 @@ pub async fn dispatch(
                 }
                 "tree" => {
                     let items = doc::list(&client, "", "", "", 0).await?;
-                    output.tree(out, &doc::tree(&items))?;
+                    let (tree, omitted) = doc::tree(&items);
+                    output.tree(out, &tree)?;
+                    if omitted > 0 {
+                        output.status(out, "WARN", &format!("Items omitted: {omitted}; parent chain contains a missing folder, a non-folder, or a cycle; use 'doc list' to see them"))?;
+                    }
                     Ok(())
                 }
                 "inspect" => doc::inspect(&client, query, b(args, "pages"), output, out).await,
@@ -406,7 +415,7 @@ pub async fn dispatch(
                     output.status(
                         out,
                         "ok",
-                        &format!("Rendered page {} to {}", page(args), output.path(path)),
+                        &format!("Rendered page {} to {}", page(args), path.display()),
                     )?;
                     Ok(())
                 }
@@ -485,6 +494,25 @@ pub async fn dispatch(
         _ => Err(message("command required")),
     }
 }
+/// A latency rounded to milliseconds, with minutes and seconds when it has them.
+pub fn duration(value: Duration) -> String {
+    let millis = (value.as_micros() + 500) / 1000;
+    if millis < 1000 {
+        return if millis == 0 {
+            "0s".into()
+        } else {
+            format!("{millis}ms")
+        };
+    }
+    let (minutes, millis) = (millis / 60_000, millis % 60_000);
+    let seconds = format!("{:.3}", millis as f64 / 1000.0);
+    let seconds = seconds.trim_end_matches('0').trim_end_matches('.');
+    if minutes == 0 {
+        format!("{seconds}s")
+    } else {
+        format!("{minutes}m{seconds}s")
+    }
+}
 async fn auth_command(
     verb: &str,
     args: &ArgMatches,
@@ -492,33 +520,41 @@ async fn auth_command(
     output: &Output,
     out: &mut dyn Write,
 ) -> Result<()> {
-    let client = options.client(verb == "pair")?;
     match verb {
         "pair" => {
+            let client = crate::config::client(None).context("initializing client")?;
             let result = client.pair_device(s(args, "code")).await;
             let cfg = client.config().await;
             let path = crate::config::config_path(&options.config);
             if !cfg.device_token.is_empty() {
-                cfg.write_file(&path)?;
+                cfg.write_file(&path)
+                    .context(format!("saving credentials to {}", path.display()))?;
             }
-            result?;
+            if cfg.device_token.is_empty() {
+                result?;
+            } else {
+                result.context("device paired but initial user token renewal failed")?;
+            }
             output.status(
                 out,
                 "ok",
                 &format!(
                     "Device successfully paired. Credentials saved to {}",
-                    output.path(&path)
+                    path.display()
                 ),
             )?;
         }
         "token" => {
-            writeln!(out, "{}", client.renew_token().await?)?;
+            let library = options.library()?;
+            let token = library.client().renew_token().await;
+            writeln!(out, "{}", token.context("fetching user token")?)?;
         }
         _ => {
+            let library = options.library()?;
             let start = Instant::now();
-            let root = client.get_root_state().await?;
+            let root = library.root_state().await?;
             let latency = start.elapsed();
-            let items = client.list_items(Default::default()).await?;
+            let items = library.list().await.context("listing cloud items")?;
             if output.mode == Mode::Agent {
                 output.key_values(
                     out,
@@ -541,10 +577,12 @@ async fn auth_command(
                             "Total Items",
                             format!("{} documents & collections", items.len()),
                         ),
-                        ("API Latency", format!("{}ms", latency.as_millis())),
+                        ("API Latency", duration(latency)),
                         (
                             "Config Path",
-                            output.path(&crate::config::config_path(&options.config)),
+                            crate::config::config_path(&options.config)
+                                .display()
+                                .to_string(),
                         ),
                     ],
                 )?;

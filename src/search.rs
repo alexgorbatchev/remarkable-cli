@@ -13,6 +13,7 @@ fn word(ch: char) -> bool {
             | G::EnclosingMark
     )
 }
+/// Collapses every whitespace run to one space and trims both ends.
 pub fn normalize(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }

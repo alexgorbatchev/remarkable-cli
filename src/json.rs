@@ -65,6 +65,43 @@ pub fn decode<T: serde::de::DeserializeOwned>(data: &[u8]) -> Result<T> {
     validate(data)?;
     Ok(serde_json::from_slice(data)?)
 }
+/// Encodes a document file without whitespace, including inside raw values.
+pub fn compact(value: &impl serde::Serialize) -> Result<Vec<u8>> {
+    let text = serde_json::to_string(value)?;
+    let mut compact = String::with_capacity(text.len());
+    let (mut quoted, mut escaped) = (false, false);
+    for ch in text.chars() {
+        if quoted {
+            quoted = escaped || ch != '"';
+            escaped = !escaped && ch == '\\';
+        } else if ch.is_ascii_whitespace() {
+            continue;
+        } else {
+            quoted = ch == '"';
+        }
+        compact.push(ch);
+    }
+    Ok(escape(&compact).into_bytes())
+}
+/// Encodes a readable file indented by two spaces and ending in a newline.
+pub fn pretty(value: &impl serde::Serialize) -> Result<Vec<u8>> {
+    let mut text = escape(&serde_json::to_string_pretty(value)?);
+    text.push('\n');
+    Ok(text.into_bytes())
+}
+/// Escapes the characters that are unsafe in HTML; JSON only has them in strings.
+fn escape(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '<' | '>' | '&' | '\u{2028}' | '\u{2029}' => {
+                escaped.push_str(&format!("\\u{:04x}", u32::from(ch)));
+            }
+            ch => escaped.push(ch),
+        }
+    }
+    escaped
+}
 pub fn object(data: &[u8]) -> Result<Object> {
     decode(data)
 }
@@ -158,18 +195,10 @@ pub fn page_ids(fields: &Object) -> Result<Vec<String>> {
         None => 0,
         Some(raw) => serde_json::from_str(raw.get())?,
     };
-    if count < 0 || ids.is_empty() || (count > 0 && count as usize != ids.len()) {
-        return Err(message(
-            "native page IDs are incomplete; open the document on the tablet and sync first",
-        ));
+    if count < 0 {
+        return Err(message("invalid pageCount"));
     }
-    let mut seen = HashSet::new();
-    for id in &ids {
-        if !crate::validation::safe_native_path(id) || id.contains('/') || !seen.insert(id) {
-            return Err(message("invalid or duplicate native page ID"));
-        }
-    }
-    Ok(ids)
+    crate::library::complete_page_ids(ids, count)
 }
 fn object_fn(data: &[u8]) -> Result<Object> {
     object(data)

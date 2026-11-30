@@ -1,9 +1,7 @@
 use cli_command_kit::Mode;
-use std::{
-    io::{self, Write},
-    path::Path,
-};
+use std::io::{self, Write};
 use unicode_general_category::{GeneralCategory as G, get_general_category};
+use unicode_width::UnicodeWidthStr;
 
 pub struct Output {
     pub mode: Mode,
@@ -11,9 +9,6 @@ pub struct Output {
 impl Output {
     pub fn new(mode: Mode) -> Self {
         Self { mode }
-    }
-    pub fn path(&self, path: &Path) -> String {
-        cli_command_kit::display_path(path)
     }
     pub fn status(&self, out: &mut dyn Write, level: &str, message: &str) -> io::Result<()> {
         let upper = level.trim().to_ascii_uppercase();
@@ -51,15 +46,7 @@ impl Output {
             }
             Ok(())
         } else {
-            let mut table = comfy_table::Table::new();
-            table.load_preset(comfy_table::presets::ASCII_FULL);
-            if !headers.is_empty() {
-                table.set_header(headers);
-            }
-            for row in escaped {
-                table.add_row(row);
-            }
-            writeln!(out, "{table}")
+            human_table(out, headers, &escaped)
         }
     }
     pub fn key_values(&self, out: &mut dyn Write, pairs: &[(&str, String)]) -> io::Result<()> {
@@ -99,6 +86,53 @@ impl Output {
         }
         Ok(())
     }
+}
+
+/// Draws a bordered table with centered headers and left-aligned cells that are
+/// as wide as their longest content; cells are trimmed and never wrapped.
+fn human_table(out: &mut dyn Write, headers: &[&str], rows: &[Vec<String>]) -> io::Result<()> {
+    let columns = rows.iter().map(Vec::len).fold(headers.len(), usize::max);
+    let mut widths = vec![0; columns];
+    for (column, header) in headers.iter().enumerate() {
+        widths[column] = header.width();
+    }
+    for row in rows {
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(cell.trim().width());
+        }
+    }
+    let rule = |left: &str, middle: &str, right: &str| {
+        let segments: Vec<_> = widths.iter().map(|width| "─".repeat(width + 2)).collect();
+        format!("{left}{}{right}", segments.join(middle))
+    };
+    writeln!(out, "{}", rule("┌", "┬", "┐"))?;
+    if !headers.is_empty() {
+        let cells: Vec<_> = headers
+            .iter()
+            .zip(&widths)
+            .map(|(header, width)| {
+                let space = width - header.width();
+                let left = space / 2;
+                format!(" {}{header}{} ", " ".repeat(left), " ".repeat(space - left))
+            })
+            .collect();
+        writeln!(out, "│{}│", cells.join("│"))?;
+        if !rows.is_empty() {
+            writeln!(out, "{}", rule("├", "┼", "┤"))?;
+        }
+    }
+    for row in rows {
+        let cells: Vec<_> = widths
+            .iter()
+            .enumerate()
+            .map(|(column, width)| {
+                let cell = row.get(column).map_or("", |cell| cell.trim());
+                format!(" {cell}{} ", " ".repeat(width - cell.width()))
+            })
+            .collect();
+        writeln!(out, "│{}│", cells.join("│"))?;
+    }
+    writeln!(out, "{}", rule("└", "┴", "┘"))
 }
 
 #[derive(Debug, Default)]

@@ -1,8 +1,8 @@
 [package]
 name = "remarkable-cli"
-version = "0.1.0"
+version = "1.4.0"
 edition = "2024"
-description = "Cloud Sync v3, native handwriting, and PDF tools for reMarkable"
+description = "High-performance, generic CLI gateway for reMarkable Cloud Sync v3"
 license = "MIT"
 
 [[bin]]
@@ -24,12 +24,15 @@ thiserror = "2"
 reqwest = { version = "0.13.5", default-features = false }
 hyper = "1"
 dirs = "7"
-comfy-table = { version = "7", default-features = false }
+unicode-width = "0.2"
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+pdfium-bundled = { version = "=0.2.0", features = ["bundled"] }
+tracing = { version = "0.1", default-features = false }
 icu_casemap = "2.3"
 unicode-general-category = "1"
-num-bigint = "0.4"
+num-bigint = "0.5"
 tempfile = "3"
-zip = { version = "6", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 uuid = { version = "1", features = ["v4"] }
 sha2 = "0.11"
 hex = "0.4"
@@ -37,5 +40,3 @@ hex = "0.4"
 [dev-dependencies]
 libc = "0.2"
 tiny_http = "0.12"
-pdfium-bundled = "0.2"
-

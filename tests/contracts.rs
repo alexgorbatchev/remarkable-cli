@@ -20,6 +20,7 @@ fn native_upload_files_reject_inconsistent_identity_instead_of_panicking() {
         folder: String::new(),
         pages: 1,
         native_pages: upload::INITIALIZED.into(),
+        author_uuid: "33333333-3333-4333-8333-333333333333".into(),
         page_ids: vec![page.into()],
         result: remarkable_cloud::CreateResult {
             id: id.into(),
@@ -34,10 +35,10 @@ fn native_upload_files_reject_inconsistent_identity_instead_of_panicking() {
         vec!["invalid".into()],
     ] {
         evidence.page_ids = ids;
-        assert!(upload::files(id, vec![], &evidence, page).is_err());
+        assert!(upload::files(id, vec![], &evidence).is_err());
     }
     evidence.page_ids = vec![page.into()];
-    let files = upload::files(id, vec![1], &evidence, page).unwrap();
+    let files = upload::files(id, vec![1], &evidence).unwrap();
     let fields = json::object(
         &files
             .iter()
@@ -226,10 +227,10 @@ fn search_matches_simple_unicode_case_and_whole_word_boundaries() {
 
 #[test]
 fn path_and_offline_input_validation_prevent_escape_and_preserve_names() {
-    for title in ["..", ".", "", "  "] {
-        assert_eq!(v::safe_document_dir(title, "uuid"), "uuid");
+    for title in ["..", ".", "", "  ", "a\0b"] {
+        assert!(v::document_dir(title, "uuid").is_err());
     }
-    assert_eq!(v::safe_document_dir(" a/b\\c ", "uuid"), "a-b-c");
+    assert_eq!(v::document_dir(" a/b\\c ", "uuid").unwrap(), "a-b-c");
     for path in ["../a", "a/../b", "/a", "a//b", "a\\b", "a:b", "a\0b"] {
         assert!(!v::safe_native_path(path));
     }

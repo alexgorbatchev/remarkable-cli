@@ -1,9 +1,10 @@
 use crate::{
-    error::{Error, Result, after_commit, message},
+    error::{Error, Result, ResultExt, after_commit, message, read_file, settled},
     json,
+    library::Library,
     output::Output,
 };
-use remarkable_cloud::{Client, FileUpdate, UpdateState};
+use remarkable_cloud::{FileUpdate, UpdateState};
 use serde::Deserialize;
 use std::{
     collections::HashSet,
@@ -17,13 +18,16 @@ pub struct PageImport {
     pub page: usize,
 }
 pub fn mapping(path: &Path) -> Result<Vec<PageImport>> {
-    let mut rows: Vec<PageImport> = json::decode(&std::fs::read(path)?)?;
+    let mut rows: Vec<PageImport> =
+        json::decode(&read_file(path).context("reading mapping")?).context("decoding mapping")?;
     if rows.is_empty() {
         return Err(message("mapping must contain at least one page"));
     }
-    for row in &mut rows {
+    for (index, row) in rows.iter_mut().enumerate() {
         if row.source.as_os_str().is_empty() {
-            return Err(message("mapping source must not be empty"));
+            return Err(message(format!(
+                "mapping row {index} requires source and nonnegative page"
+            )));
         }
         if row.source.is_relative() {
             row.source = path.parent().unwrap_or(Path::new(".")).join(&row.source);
@@ -32,7 +36,8 @@ pub fn mapping(path: &Path) -> Result<Vec<PageImport>> {
     Ok(rows)
 }
 pub fn empty_native(bytes: &[u8]) -> Result<()> {
-    for block in rmscene::parse(bytes)?.blocks {
+    let scene = rmscene::parse(bytes).context("existing native page is incompatible")?;
+    for block in scene.blocks {
         match block.data {
             rmscene::BlockData::Migration(_)
             | rmscene::BlockData::Tree(_)
@@ -42,76 +47,102 @@ pub fn empty_native(bytes: &[u8]) -> Result<()> {
             | rmscene::BlockData::SceneInfo(_) => {}
             rmscene::BlockData::Page(page)
                 if page.text_chars_count == 0 && page.text_lines_count == 0 => {}
-            _ => {
-                return Err(message(
-                    "destination contains handwriting, text, annotations, or unsupported native blocks",
-                ));
+            rmscene::BlockData::Page(_) => {
+                return Err(message("destination contains existing text"));
+            }
+            data => {
+                return Err(message(format!(
+                    "destination contains handwriting, annotations, or unsupported block 0x{:02x}",
+                    data.block_type()
+                )));
             }
         }
     }
     Ok(())
 }
 pub async fn import(
-    client: &Client,
+    library: &Library,
     id: &str,
     rows: &[PageImport],
     output: &Output,
     out: &mut dyn Write,
     progress: &crate::runtime::CommitProgress,
 ) -> Result<()> {
-    let item = client.resolve_by_id(id).await?;
+    let item = library
+        .resolve_by_id(id)
+        .await
+        .context("resolving destination")?;
     if !item.is_document() {
-        return Err(message("destination is not a document"));
+        return Err(message(format!("destination {id} is not a document")));
     }
-    let manifest = item.get_manifest().await?;
-    let content = manifest
-        .find(&format!("{id}.content"))
-        .ok_or_else(|| message("destination content missing"))?;
-    let ids = json::page_ids(&json::object(
-        &client.get_blob_fresh(&content.hash, &content.id).await?,
-    )?)?;
+    let manifest = library
+        .item_manifest(&item)
+        .await
+        .context("fetching destination manifest")?;
+    let ids = library
+        .content(&item)
+        .await
+        .context("fetching destination page structure")?
+        .import_page_ids()?;
     let mut seen = HashSet::new();
     let mut files = Vec::new();
     let mut pages = Vec::new();
     let mut failures = Vec::new();
     for row in rows {
-        let result = async {
-            if row.page >= ids.len() || !seen.insert(row.page) {
-                return Err(message(format!(
-                    "page {} has duplicate or out-of-range mapping",
-                    row.page
-                )));
-            }
-            let bytes = std::fs::read(&row.source)?;
+        if row.page >= ids.len() || !seen.insert(row.page) {
+            failures.push(message(format!(
+                "page {} has duplicate or out-of-range mapping",
+                row.page
+            )));
+            continue;
+        }
+        let page_id = &ids[row.page];
+        let source = read_file(&row.source).and_then(|bytes| {
             rmscene::parse(&bytes)?;
-            let page_id = &ids[row.page];
+            Ok(bytes)
+        });
+        let bytes = match source {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                failures.push(error.context(format!(
+                    "page {} source {}",
+                    row.page,
+                    row.source.display()
+                )));
+                continue;
+            }
+        };
+        let result = async {
             let basename = format!("{page_id}.rm");
             let name = format!("{id}/{basename}");
             for entry in &manifest.entries {
                 if (entry.id == basename || entry.id.ends_with(&format!("/{basename}")))
                     && entry.id != name
                 {
-                    return Err(message("incompatible native page association"));
+                    return Err(message(format!(
+                        "incompatible native page association {}",
+                        entry.id
+                    )));
                 }
             }
             if let Some(entry) = manifest.find(&name) {
-                empty_native(&client.get_blob_fresh(&entry.hash, &name).await?)?;
+                let bytes = library
+                    .fresh(&entry.hash, &name)
+                    .await
+                    .context("reading existing native page")?;
+                empty_native(&bytes)?;
             }
             files.push(FileUpdate { name, data: bytes });
             pages.push(vec![
                 row.page.to_string(),
                 page_id.clone(),
-                output.path(&row.source),
+                row.source.display().to_string(),
             ]);
             Ok(())
         }
         .await;
         if let Err(error) = result {
-            failures.push(error.context(format!(
-                "page {} source {}",
-                row.page,
-                output.path(&row.source)
-            )));
+            failures.push(error.context(format!("page {} ({page_id})", row.page)));
         }
     }
     if !failures.is_empty() {
@@ -119,17 +150,20 @@ pub async fn import(
     }
     let entry = manifest
         .find(&format!("{id}.metadata"))
-        .ok_or_else(|| message("destination metadata missing"))?;
-    let mut metadata = json::object(&client.get_blob_fresh(&entry.hash, &entry.id).await?)?;
+        .ok_or_else(|| message("destination metadata is missing"))?;
+    let mut metadata: json::Object =
+        serde_json::from_slice(&library.fresh(&entry.hash, &entry.id).await?)
+            .context("decoding destination metadata")?;
     metadata.insert(
         "lastModified".into(),
         json::raw(&crate::upload::now_millis().to_string())?,
     );
     files.push(FileUpdate {
         name: entry.id.clone(),
-        data: serde_json::to_vec(&metadata)?,
+        data: json::compact(&metadata)?,
     });
-    let (result, error) = match client
+    let (result, error) = match library
+        .client()
         .update_document_files_with_progress(id, &item.hash, &files, &mut |result| {
             progress.set(result.state);
             Ok(())
@@ -137,7 +171,12 @@ pub async fn import(
         .await
     {
         Ok(result) => (result, None),
-        Err(failure) => (failure.progress, Some(Error::from(failure.error))),
+        Err(failure) => {
+            let mut result = failure.progress;
+            result.state = settled(result.state, &failure.error);
+            let context = format!("import state {}", state(result.state));
+            (result, Some(Error::from(failure.error).context(context)))
+        }
     };
     progress.set(result.state);
     let print = (|| -> Result<()> {
