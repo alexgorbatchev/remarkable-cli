@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 08:51
-last_modified: 2026-10-14 16:00
+last_modified: 2026-11-30 14:00
 status: current
 ---
 
@@ -12,7 +12,7 @@ This reference describes implementation boundaries and source differences for ma
 
 The command tree covers authentication/status, document listing/tree/inspection/search/links, byte extraction, PNG rendering, directory synchronization, verified ZIP archives, native stroke imports, PDF creation/recovery checks, mapped settings transfer, local stroke inspection/export, embedded skill/reference printing, root help, and Bash/Zsh/Fish/PowerShell completion.
 
-Clap owns command parsing, boolean values, strict required options, numeric values, and shell completions. `cli-command-kit` owns human tree and agent help formatting. Application value parsers preserve the source's signed base-zero page-index syntax and file-independent validation. Root-only generated help avoids nested generated commands. Help in agent mode starts with the embedded-skill alert; version output is strictly `dev\n`. The independent Cargo package version is 0.1.0.
+Clap owns command parsing, boolean values, strict required options, numeric values, and shell completions. `cli-command-kit` owns human tree and agent help formatting. Application value parsers preserve the source's signed base-zero page-index syntax and file-independent validation. Root-only generated help avoids nested generated commands. Help in agent mode starts with the embedded-skill alert; version output is the Cargo package version and a newline. Numbers and booleans keep the established value syntax (`src/numbers.rs`), and a repeated flag keeps its last value.
 
 Shared output writes escaped agent TSV/key-values/bullet trees and human ASCII tables/tree glyphs. Returned errors print once; typed ambiguity fields produce candidate tables. Raw PDF/RM/SVG output bypasses text coercion. Native completion scripts retain the source shell command interface, while their generated content follows Clap rather than Cobra.
 
@@ -35,18 +35,19 @@ Native cloud callbacks update external state before stage/commit/verify boundari
 
 ## Correctness differences
 
-- Export directory sanitization falls back to the UUID for empty, `.` and `..` titles, closing the verified source traversal defect.
 - Rejected HTTP response body-read failures retain typed transport causes and exit 5; the Rust implementation does not discard read failures.
 - Upload file construction rejects inconsistent, duplicate, invalid, or document-equal native page IDs instead of indexing past the ordering vector. Settings services repeat identity/map validation before network access.
+- Interrupting a command reports the pending write state and exits 1, or 6 after a commit was sent; the Go executable was killed by the signal without output.
+- Brush strokes take their palette color, and a block cut off inside its size field is rejected; both are documented by the stroke library.
 - Native DNS failures use reqwest 0.13.5's public [`Error::is_dns`](https://docs.rs/reqwest/latest/reqwest/struct.Error.html#method.is_dns). System DNS and proxy configuration remain native; there is no replacement resolver or message matching.
-- Rust panic status is 101; status 2 remains unassigned. Parser diagnostics and shell completion source follow native Clap formatting. PNG rasterization inherits the sibling renderer's documented quantization differences.
+- Rust panic status is 101; status 2 remains unassigned. Parser diagnostics and shell completion source follow native Clap formatting. PNG output is RGBA; composited strokes differ from the Go renderer by at most 1/255 per channel.
 
 ## Limits and verification
 
-The underlying HTTP proxy tunnel discards most unsuccessful CONNECT HTTP statuses. Their native errors can exit 1 rather than the Go CLI's 5 for CONNECT 408/429/5xx. Ordinary DNS, refused/reset connections, deadlines, incomplete bodies, and cloud statuses have typed classification. Malformed URLs and refused TLS handshakes remain exit 1.
+The underlying HTTP proxy tunnel discards most unsuccessful CONNECT HTTP statuses. Their native errors can exit 1 rather than 5 for CONNECT 408/429/5xx. Proxy settings also apply to loopback hosts unless `NO_PROXY` names them. The client still renews credentials after an HTTP 400 that mentions a token, reads response bodies without a size limit, and sends no `User-Agent`. Ordinary DNS, refused/reset connections, deadlines, incomplete bodies, and cloud statuses have typed classification. Malformed URLs and refused TLS handshakes remain exit 1.
 
 Native PDF and stroke rendering is synchronous; a command deadline cannot preempt a synchronous native call while that call is executing. Async network requests, body buffering, retry waits, and root commits remain cancellable. PDFium platform/digest and stroke-format constraints are documented by the sibling libraries.
 
-Behavioral tests use real loopback HTTP servers, isolated native subprocesses, malformed JSON/RM/HTTP responses, fixture PDFs, checksums, file permissions, generation conflicts, partial writes, interrupted root commits, and no-op preservation. Embedded documentation tests inspect the actual built command tree. Linux x86-64 execution is verified; live cloud and tablet editing are separate authorized checks. No local preview or successful fixture upload proves tablet editability.
+Behavioral tests use real loopback HTTP servers, isolated native subprocesses, malformed JSON/RM/HTTP responses, fixture PDFs, checksums, file permissions, generation conflicts, partial writes, interrupted root commits, and no-op preservation. Embedded documentation tests inspect the actual built command tree. Live cloud and tablet editing are separate authorized checks. No local preview or successful fixture upload proves tablet editability.
 
 The unchanged Bun companion under `scripts/native-import-check/` retains its source dependencies and lockfile. Its `--binary` option and project-relative default select `bin/remarkable`; all cloud writes go through that executable. The Just recipes build the Rust binary, install frozen dependencies with environment-file loading disabled, and retain separate type-check/check/recheck commands. The manual workflow stays outside CI and ordinary tests; see the agent instructions for source selection, uncertain-write recovery, and tablet verification.

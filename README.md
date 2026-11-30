@@ -17,24 +17,29 @@
 
 # How it Really Works
 
-- Credentials resolve from `--config`, `REMARKABLE_CONFIG`, an existing `$XDG_CONFIG_HOME/remarkable-cli/config.json`, then `~/.rmapi`. Pairing writes credential text with mode `0600`. Cloud operations can renew credentials.
-- Downloads use hash-named files in `blobs/` beneath `--cache-dir`, `REMARKABLE_CACHE_DIR`, or `$XDG_CACHE_HOME/remarkable-cli` (`~/.cache/remarkable-cli` by default). The cache is never pruned automatically. `--no-cache` bypasses it; mutation verification downloads fresh bytes.
+- Credentials resolve from `--config`, `REMARKABLE_CONFIG`, an existing `$XDG_CONFIG_HOME/remarkable-cli/credentials`, then `~/.rmapi`. They are rmapi `key: value` lines; JSON is rejected. Pairing writes them with mode `0600`. Cloud operations can renew credentials.
+- Downloads use hash-named files in `blobs/` beneath `--cache-dir`, `REMARKABLE_CACHE_DIR`, or `$XDG_CACHE_HOME/remarkable-cli` (`~/.cache/remarkable-cli` by default). The cache is never pruned automatically. Downloaded and cached bytes are checked against their content address, and a corrupt entry is downloaded again. `--no-cache` bypasses the cache; mutation verification downloads fresh bytes.
 - Cloud operations make network requests; there is no local subscription or billing logic. Immutable blob requests recover at most three times. Root commits/authentication writes receive one transport attempt. Redirects, 90-second per-hop deadlines, command cancellation, and generation guards follow the embedded `global` reference.
-- PDF operations load a SHA-256-pinned PDFium 8066 library, downloading its platform archive on first use when absent. Configure `PDFIUM_LIB_PATH`, `PDFIUM_BUNDLED_CACHE_DIR`, or `PDFIUM_NO_AUTO_DOWNLOAD` before running PDF operations. See the [render runtime](../remarkable-render/README.md#configuration) for exact cache selection.
+- PDF operations use PDFium 8066, embedded in the executable. The first use extracts it to `pdfium-8066/` beneath `PDFIUM_BUNDLED_CACHE_DIR`, `$XDG_CACHE_HOME/pdfium-bundled`, or `~/.cache/pdfium-bundled`, and every use checks its SHA-256. `PDFIUM_LIB_PATH` selects an existing copy of the same release instead.
 - PDF text extraction is text-layer extraction; handwriting and images are not OCR inputs. SVG exports contain handwriting only; PNG previews composite the background and strokes. Previews do not establish tablet editability.
-- `doc sync` skips any existing output path. `--force` overwrites it; a skipped file does not establish freshness. Empty, `.` and `..` display names use the document UUID as their export directory.
-- Archives publish atomically into a new path after checksum and root checks. Uploads durably save credential-free recovery evidence before staging and committing. Imports preserve destination PDF/content; settings transfers preserve all files except destination content.
+- `doc sync` skips any existing output path. `--force` overwrites it; a skipped file does not establish freshness. Documents named with nothing, `.` or `..` are rejected, because their name is the export directory. PNG export needs a background PDF.
+- Archives publish atomically into a new path, readable only by its owner, after checksum and root checks. Uploads durably save credential-free recovery evidence before staging and committing. Imports preserve destination PDF/content; settings transfers preserve all files except destination content.
 - Normal data and write progress go to stdout; binary `doc cat` output stays binary. Returned errors print once on stderr; `--debug` traces each physical HTTP attempt on stderr. Agent help begins with an alert to read the embedded skill.
 - Exit codes are `0` success, `1` invocation/other failure, `3` missing item/file/page, `4` missing/rejected credentials, `5` network/deadline/cloud failure, and `6` an uncertain or committed write failure. Typed joined causes prefer `6`, then `4`, `5`, `3`, `1`. Status `2` is unassigned; an unrecovered Rust panic exits `101`.
 
 # Installation
 
-This Rust project has no published release artifact. Local build instructions are in [AGENTS.md](./AGENTS.md).
+Download the archive for Linux, macOS, or Windows on amd64 or arm64 from [GitHub Releases](https://github.com/alexgorbatchev/remarkable-cli/releases/latest) and put `remarkable` on your `PATH`. For example, on Linux amd64:
+
+```sh
+curl -fsSL https://github.com/alexgorbatchev/remarkable-cli/releases/latest/download/remarkable_linux_amd64.tar.gz | tar -xz -C ~/.local/bin remarkable
+```
+
+Build from source with `just build`; see [AGENTS.md](./AGENTS.md). The last Go revision is on the `go-legacy` branch.
 
 # Setup
 
 - A reMarkable account and [desktop connection code](https://my.remarkable.com/device/desktop/connect) are required for pairing and cloud access. Supply your code to `remarkable auth pair`; keep the resulting credentials private.
-- PDF operations require the [pinned native PDFium runtime](../remarkable-render/README.md#prerequisites), either cached, explicitly configured, or downloadable on first use. Local stroke/skill operations do not require PDFium.
 
 # Quick Start
 
@@ -71,7 +76,7 @@ Color: Highlight: 1 lines
 # Options & Flags
 
 Global options apply to every command except `--version`, which applies to the root.
-Boolean options accept `--flag` and `--flag=false`. Page indexes start at zero.
+Boolean options accept `--flag` and `--flag=false`. Integers accept decimal, `0x`, `0o`, `0b`, and leading-zero octal. A repeated option keeps its last value. Page indexes start at zero.
 
 | Flag | Short | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -181,7 +186,7 @@ Each command's complete positional arguments, flag types/defaults, outputs, and 
 
 Writes distinguish `staged`, `commit-unknown`, `committed`, and `verified`. Exit `6` means a root commit may have taken effect; use fresh evidence before creating another document or repeating a mutation. `doc upload-check` validates saved creation evidence without retrying creation. Command deadlines and SIGINT retain the last known write state.
 
-The native HTTP transport does not expose most unsuccessful proxy CONNECT response statuses; those failures can exit `1` rather than `5`. DNS failures are classified through the transport's typed DNS predicate. Rasterized previews can differ from the Go renderer. Native execution is verified on Linux x86-64; cloud accounts and tablet select/move/erase behavior require separate authorized verification.
+The native HTTP transport does not expose most unsuccessful proxy CONNECT response statuses; those failures can exit `1` rather than `5`. DNS failures are classified through the transport's typed DNS predicate. Cloud accounts and tablet select/move/erase behavior require separate authorized verification.
 
 The companion [native-import workflow](./AGENTS.md#agent-driven-native-import-check) creates a disposable initialized PDF, imports selected strokes, transfers settings, and saves previews and recovery evidence. It requires Bun 1.4.2+ and explicitly authorized cloud writes. Its `--binary` option selects the executable; its default is this project's `bin/remarkable`. A passed cloud check leaves tablet verification pending until the user checks navigation, editable handwriting, background preservation, and persistence after sync.
 

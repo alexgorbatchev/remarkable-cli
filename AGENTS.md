@@ -1,21 +1,23 @@
 ---
 created_on: 2026-10-14 08:51
-last_modified: 2026-10-14 16:00
+last_modified: 2026-11-30 14:00
 status: current
 ---
 
 # remarkable CLI
 
-Independent Rust package producing `remarkable`. Shared rules in [../AGENTS.md](../AGENTS.md) apply.
+Independent Rust package producing `remarkable`. The last Go revision is on the `go-legacy` branch.
 
 ## Development commands
 
+- `just setup` prepares development dependencies.
 - `just run <args>` / `just run-ai <args>` run human/agent modes.
-- `just build` builds and copies the executable to `bin/remarkable`.
+- `just build` builds the release executable and copies it to `bin/remarkable`.
 - `just fmt` formats only this package; `just lint` runs strict all-target Clippy.
 - `just test` runs native behavioral and subprocess tests.
 - `just coverage` requires at least 90% line coverage; `just check` runs formatting, Clippy, tests, and coverage.
-- Development needs Rust/Cargo, `just`, `cargo-llvm-cov`, and LLVM tools. PDF tests need the Git render dependency's pinned PDFium library/cache. The embedded skill validator uses Bun with `--no-env-file`.
+- Development needs Rust/Cargo, `just`, `cargo-llvm-cov`, and LLVM tools. The `pdfium-bundled` build script downloads the digest-pinned PDFium library once with `curl` and embeds it; `.cargo/config.toml` keeps its extraction under `target/pdfium` in development. The embedded skill validator uses Bun with `--no-env-file`.
+- CI (`.github/workflows/ci.yml`) runs `just check` on Linux. `.github/workflows/release.yml` builds the six platform archives and publishes them for a `v*` tag, whose name must match the package version.
 - `just native-import-typecheck` installs locked companion dependencies and runs `tsc --noEmit`; the manual workflow requires Bun 1.4.2+.
 
 ## Contracts and grounding
@@ -25,6 +27,11 @@ Independent Rust package producing `remarkable`. Shared rules in [../AGENTS.md](
 - Use Clap's native command/argument/value parsers and completion generators. Keep offline validation ahead of credentials, files, and network access. Groups show help; only root `help [command]` is generated. Commands remain subject-first and at most three levels deep.
 - `runtime::execute` alone reports returned errors, once on stderr, with typed ambiguity candidates. Invocation failures show usage first; runtime failures omit it. Keep binary stdout intact, dual-mode output shared, and all output free of emojis.
 - Classify errors by typed variants and source chains. Preserve joined-cause precedence and exit 6 after uncertain/committed writes. Keep external `CommitProgress` updated before root writes so dropped futures retain uncertainty; interrupted writes emit the final state.
+- Read listings, resolution, manifests, and content through `src/library.rs`, never the client's own cached reads: it verifies every downloaded and cached byte, keeps cache directories `0700` and files `0600`, and excludes descendants of trashed folders. The client is built without a cache directory.
+- Print paths as given, in both modes. Human tables use box drawing with centered headers and unwrapped cells.
+- Call `pdfium::prepare` before every PDF operation, so none downloads PDFium.
+- Encode document, evidence, and snapshot JSON with `json::compact` or `json::pretty`, which keep the established bytes.
+- A root commit the server rejects (any 4xx, or a failed renewal) leaves the write `staged`; see `error::settled`.
 - Cloud requests use `remarkable-cloud`'s transport policy in every mode. Preserve immutable-only recovery, exact bytes/headers, physical-attempt tracing, generation guards, fresh native checksums, and command cancellation. Never replay mutable writes on redirects or transport errors.
 - Retain native schemas and unknown fields/numeric tokens. Page identities, redirections, mapping uniqueness, root stability, source preservation, and atomic no-replace archive publication are behavioral requirements.
 - `skills/remarkable/SKILL.md` and its references are canonical embedded usage documents, not development instructions. Keep every command in one heading, one index row per topic in heading order, and all flags/types/defaults/outputs synchronized. Update changed metadata; keep the skill within 499 lines and each reference within 100 lines. `tests/skill.rs` checks the live command interface.
@@ -47,6 +54,6 @@ Independent Rust package producing `remarkable`. Shared rules in [../AGENTS.md](
 
 - Whenever code changes runtime behavior, change a corresponding test file and measure at least 90% line coverage (`scripts/` excluded). Record red/green and genuine temporary-disable failures, restore implementation, then rerun checks.
 - Use real local HTTP servers and isolated subprocess homes. Bound waits; never infer cloud/tablet behavior from fixtures or previews. Tablet native editability remains a separate manual check.
-- Never read unrelated credentials or `.env`, expose bearer tokens, make unrequested live cloud writes, or publish releases/tags/packages/deployments without explicit authorization. Keep test tokens synthetic.
+- Never read unrelated credentials or `.env`, expose bearer tokens, or make unrequested live cloud writes. Keep test tokens synthetic.
 - Use `rg`, never heredocs, `.tmp/` for evidence, and package-scoped formatting. Sibling path dependencies are independent repositories: never format, stage, reset, or edit them as a side effect.
 - Persist standing rules here; keep task history, test results, and handoffs in `.tmp/` evidence instead.
