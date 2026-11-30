@@ -1,0 +1,116 @@
+use std::path::Path;
+
+pub fn nonempty(value: &str) -> std::result::Result<String, String> {
+    if value.is_empty() {
+        Err("path must not be empty".into())
+    } else {
+        Ok(value.into())
+    }
+}
+pub fn uuid(value: &str) -> std::result::Result<String, String> {
+    if value.len() == 36
+        && [8, 13, 18, 23].iter().all(|i| value.as_bytes()[*i] == b'-')
+        && uuid::Uuid::parse_str(value).is_ok()
+    {
+        Ok(value.into())
+    } else {
+        Err("document identity must be a UUID".into())
+    }
+}
+pub fn folder(value: &str) -> std::result::Result<String, String> {
+    if value.is_empty() {
+        Ok(String::new())
+    } else {
+        uuid(value)
+    }
+}
+pub fn title(value: &str) -> std::result::Result<String, String> {
+    if value.trim().is_empty() || value.chars().any(char::is_control) {
+        Err("upload title must be nonempty and contain no control characters".into())
+    } else {
+        Ok(value.into())
+    }
+}
+pub fn evidence(value: &str) -> std::result::Result<String, String> {
+    if value.is_empty() {
+        Err("upload evidence path is required".into())
+    } else {
+        Ok(value.into())
+    }
+}
+pub fn query(value: &str) -> std::result::Result<String, String> {
+    if value.trim().is_empty() {
+        Err("query must not be empty or only whitespace".into())
+    } else {
+        Ok(value.into())
+    }
+}
+pub fn pairing_code(value: &str) -> std::result::Result<String, String> {
+    let value = value.trim();
+    if value.len() == 8 {
+        Ok(value.into())
+    } else {
+        Err(format!(
+            "pairing code must be exactly 8 characters (got {})",
+            value.len()
+        ))
+    }
+}
+pub fn cat_format(value: &str) -> std::result::Result<String, String> {
+    let value = value.trim().to_ascii_lowercase();
+    if ["pdf", "text", "rm", "svg"].contains(&value.as_str()) {
+        Ok(value)
+    } else {
+        Err(format!(
+            "unsupported format {value:?} (choose from: pdf, text, rm, svg)"
+        ))
+    }
+}
+pub fn sync_format(value: &str) -> std::result::Result<String, String> {
+    if value.is_empty() {
+        Ok("png".into())
+    } else if ["png", "svg", "rm"].contains(&value) {
+        Ok(value.into())
+    } else {
+        Err(format!(
+            "unsupported format {value:?} (choose from: png, svg, rm)"
+        ))
+    }
+}
+pub fn index(value: &str) -> std::result::Result<usize, String> {
+    match usize::try_from(crate::numbers::integer(value)?) {
+        Ok(index) => Ok(index),
+        Err(_) => Err("page index must be 0 or greater".into()),
+    }
+}
+/// The directory name `doc sync` exports a document into.
+pub fn document_dir(title: &str, id: &str) -> std::result::Result<String, String> {
+    let value = title.replace(['/', '\\'], "-").trim().to_string();
+    if value.is_empty() || value == "." || value == ".." || value.contains('\0') || !local(&value) {
+        return Err(format!(
+            "document {id:?} has an invalid output directory name {title:?}"
+        ));
+    }
+    Ok(value)
+}
+/// Windows names a device or drive with some file names.
+fn local(name: &str) -> bool {
+    if !cfg!(windows) {
+        return true;
+    }
+    let stem = name.split(['.', ' ']).next().unwrap_or_default();
+    let stem = stem.to_ascii_uppercase();
+    let numbered = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|n| n.chars().count() == 1 && "123456789\u{b9}\u{b2}\u{b3}".contains(n));
+    !(name.contains(':') || numbered || ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str()))
+}
+pub fn safe_native_path(value: &str) -> bool {
+    !value.is_empty()
+        && !value.contains(['\\', '\0', '\r', '\n', ':'])
+        && !Path::new(value).is_absolute()
+        && value
+            .split('/')
+            .all(|s| !s.is_empty() && s != "." && s != "..")
+}

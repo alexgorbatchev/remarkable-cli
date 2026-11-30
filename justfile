@@ -1,68 +1,54 @@
 set dotenv-load := false
 set positional-arguments
 
-version := env('VERSION', `git describe --tags --always 2>/dev/null || echo "1.0.0"`)
-
-# Default recipe: list available recipes
 default:
     @just --list
 
-# Run CLI in human mode (default)
-run *args:
-    go run -ldflags "-s -w -X main.version={{ version }}" ./cmd/remarkable "$@"
-
-# Run CLI in agent-facing mode
-run-ai *args:
-    AGENT=1 go run -ldflags "-s -w -X main.version={{ version }}" ./cmd/remarkable "$@"
-
-# Run test suite
-test:
-    go test -race -v ./...
-
-# Build binary into bin/
-build:
-    mkdir -p bin
-    go build -ldflags "-s -w -X main.version={{ version }}" -o bin/remarkable ./cmd/remarkable
-
-# Install binary to GOPATH bin directory
-install:
-    go install -ldflags "-s -w -X main.version={{ version }}" ./cmd/remarkable
-
-# Run static analysis and lint
-lint:
-    go mod tidy -diff
-    go vet ./...
-    golangci-lint run ./...
-
-# Alias for lint
-vet: lint
-
-# Format Go code
-fmt:
-    go fmt ./...
-
-# Run static analysis and test suite in sequence
-check: lint test
-
-# Upload a source PDF with initialized pages, then verify native import and settings transfer
-native-import-check *args: build
-    bun install --cwd scripts/native-import-check --frozen-lockfile
-    bun scripts/native-import-check/runCheck.ts "$@"
-
-# After the tablet check, compare the destination's native page IDs with its upload evidence
-native-import-recheck *args: build
-    bun install --cwd scripts/native-import-check --frozen-lockfile
-    bun scripts/native-import-check/recheckPageIdentity.ts "$@"
-
-# Type-check the manual script without live cloud writes
-native-import-typecheck:
-    bun install --cwd scripts/native-import-check --frozen-lockfile
-    bun run --cwd scripts/native-import-check typecheck
-
-# Clean build outputs while preserving session-owned scratch
-clean:
-    rm -rf bin coverage.out dist
-
-# Download project dependencies for local development
+# Prepare development dependencies
 setup:
-    go mod download
+    rustup component add clippy rustfmt llvm-tools-preview
+    command -v cargo-llvm-cov >/dev/null || cargo install --locked cargo-llvm-cov
+    cargo fetch --locked
+
+run *args:
+    cargo run --bin remarkable -- "$@"
+
+run-ai *args:
+    AGENT=1 cargo run --bin remarkable -- "$@"
+
+fmt:
+    cargo fmt --package remarkable-cli
+
+test:
+    cargo test --all-targets
+
+lint:
+    cargo clippy --all-targets -- -D warnings
+
+coverage:
+    cargo llvm-cov --all-targets --fail-under-lines 90
+
+check:
+    cargo fmt --package remarkable-cli -- --check
+    cargo clippy --all-targets -- -D warnings
+    cargo test --all-targets
+    cargo llvm-cov --all-targets --fail-under-lines 90
+
+build:
+    cargo build --release --bin remarkable
+    mkdir -p bin
+    cp target/release/remarkable bin/remarkable
+
+# Manual cloud/tablet workflow; every write goes through bin/remarkable.
+native-import-check *args: build
+    bun install --no-env-file --cwd scripts/native-import-check --frozen-lockfile
+    bun --no-env-file scripts/native-import-check/runCheck.ts "$@"
+
+native-import-recheck *args: build
+    bun install --no-env-file --cwd scripts/native-import-check --frozen-lockfile
+    bun --no-env-file scripts/native-import-check/recheckPageIdentity.ts "$@"
+
+native-import-typecheck:
+    bun install --no-env-file --cwd scripts/native-import-check --frozen-lockfile
+    bun run --no-env-file --cwd scripts/native-import-check typecheck
+

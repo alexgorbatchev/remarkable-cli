@@ -1,25 +1,6 @@
-# Binaries
-bin/
-/remarkable-cli
-/remarkable-sync
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
+/target/
+/.tmp/
+/bin/
+/.workspaces/
+/scripts/native-import-check/node_modules/
 
-# Directories and temporary files
-.tmp/
-.codegraph/
-.cache/
-.pi-subagents/
-dist/
-build/
-coverage.out
-node_modules/
-
-# OS / Editor files
-.DS_Store
-*.swp
-*.swo
-/.workspaces
