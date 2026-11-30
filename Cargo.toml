@@ -39,4 +39,4 @@ hex = "0.4"
 
 [dev-dependencies]
 libc = "0.2"
-tiny_http = "0.12"
+axum = "0.8"

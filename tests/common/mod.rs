@@ -1,3 +1,10 @@
+use axum::{
+    Router,
+    body::Bytes,
+    extract::State as Shared,
+    http::{HeaderMap, Method, StatusCode, Uri, header::CONTENT_TYPE},
+    response::{IntoResponse, Response},
+};
 use remarkable_cli::library::Library;
 use remarkable_cloud::{
     Client, ClientOptions, Config, Endpoints, FileUpdate, RootState, SchemaEntry, content_hash,
@@ -6,14 +13,10 @@ use remarkable_cloud::{
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex},
     thread,
     time::Duration,
 };
-use tiny_http::{Header, Response, Server};
 pub const SOURCE: &str = "11111111-1111-4111-8111-111111111111";
 pub const DEST: &str = "22222222-2222-4222-8222-222222222222";
 pub const FOLDER: &str = "33333333-3333-4333-8333-333333333333";
@@ -125,7 +128,7 @@ pub fn content(ids: &[&str]) -> Value {
 pub struct Cloud {
     pub url: String,
     pub state: Arc<Mutex<State>>,
-    stop: Arc<AtomicBool>,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
     thread: Option<thread::JoinHandle<()>>,
 }
 impl Default for Cloud {
@@ -151,101 +154,27 @@ impl Cloud {
             guard_change: false,
             root_reads: 0,
         }));
-        let server = Server::http("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", server.server_addr());
-        let stop = Arc::new(AtomicBool::new(false));
-        let shared = state.clone();
-        let stopped = stop.clone();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let app = Router::new().fallback(answer).with_state(state.clone());
         let thread = thread::spawn(move || {
-            while !stopped.load(Ordering::Acquire) {
-                let Some(mut incoming) = server.recv_timeout(Duration::from_millis(10)).unwrap()
-                else {
-                    continue;
-                };
-                let mut body = Vec::new();
-                incoming.as_reader().read_to_end(&mut body).unwrap();
-                let request = Request {
-                    method: incoming.method().to_string(),
-                    path: incoming.url().into(),
-                    headers: incoming
-                        .headers()
-                        .iter()
-                        .map(|h| {
-                            (
-                                h.field.to_string().to_ascii_lowercase(),
-                                h.value.to_string(),
-                            )
-                        })
-                        .collect(),
-                    body,
-                };
-                let (status, body, delay) = {
-                    let mut state = shared.lock().unwrap();
-                    state.requests.push(request.clone());
-                    if state.reject_status != 0 {
-                        (state.reject_status, b"rejected".to_vec(), Duration::ZERO)
-                    } else if request.path == "/token/json/2/device/new" {
-                        (200, b"fake-device".to_vec(), Duration::ZERO)
-                    } else if request.path == "/token/json/2/user/new" {
-                        (200, b"fake-user".to_vec(), Duration::ZERO)
-                    } else if request.path == "/sync/v3/root" {
-                        if request.method == "PUT" {
-                            if state.commit_status == 200 {
-                                let root: Value = serde_json::from_slice(&request.body).unwrap();
-                                assert_eq!(root["generation"], state.root.generation);
-                                state.root.hash = root["hash"].as_str().unwrap().into();
-                                state.root.generation += 1;
-                                if state.corrupt_after_commit {
-                                    let hash = state.root.hash.clone();
-                                    state.blobs.insert(hash, b"invalid".to_vec());
-                                }
-                            }
-                            (
-                                state.commit_status,
-                                serde_json::to_vec(&state.root).unwrap(),
-                                state.root_delay,
-                            )
-                        } else {
-                            state.root_reads += 1;
-                            if state.guard_change && state.root_reads > 2 {
-                                state.root.generation += 1;
-                            }
-                            (
-                                200,
-                                serde_json::to_vec(&state.root).unwrap(),
-                                Duration::ZERO,
-                            )
-                        }
-                    } else if let Some(hash) = request.path.strip_prefix("/sync/v3/files/") {
-                        if request.method == "PUT" {
-                            assert!(request.headers.contains_key("rm-filename"));
-                            state.blobs.insert(hash.into(), request.body);
-                            (201, vec![], Duration::ZERO)
-                        } else {
-                            state
-                                .blobs
-                                .get(hash)
-                                .map_or((404, b"missing".to_vec(), Duration::ZERO), |b| {
-                                    (200, b.clone(), Duration::ZERO)
-                                })
-                        }
-                    } else {
-                        (404, b"unknown endpoint".to_vec(), Duration::ZERO)
-                    }
-                };
-                thread::sleep(delay);
-                let response = Response::from_data(body)
-                    .with_status_code(status)
-                    .with_header(
-                        Header::from_bytes("Content-Type", "application/octet-stream").unwrap(),
-                    );
-                let _ = incoming.respond(response);
-            }
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                let server = async { axum::serve(listener, app).await.unwrap() };
+                // Dropping the server closes connections clients keep alive.
+                tokio::select! { _ = stopped => {}, () = server => {} }
+            });
         });
         Self {
             url,
             state,
-            stop,
+            stop: Some(stop),
             thread: Some(thread),
         }
     }
@@ -289,9 +218,87 @@ impl Cloud {
         .unwrap();
     }
 }
+async fn answer(
+    Shared(shared): Shared<Arc<Mutex<State>>>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let request = Request {
+        method: method.to_string(),
+        path: uri.to_string(),
+        headers: headers
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_owned()))
+            .collect(),
+        body: body.to_vec(),
+    };
+    let (status, body, delay) = {
+        let mut state = shared.lock().unwrap();
+        state.requests.push(request.clone());
+        if state.reject_status != 0 {
+            (state.reject_status, b"rejected".to_vec(), Duration::ZERO)
+        } else if request.path == "/token/json/2/device/new" {
+            (200, b"fake-device".to_vec(), Duration::ZERO)
+        } else if request.path == "/token/json/2/user/new" {
+            (200, b"fake-user".to_vec(), Duration::ZERO)
+        } else if request.path == "/sync/v3/root" {
+            if request.method == "PUT" {
+                if state.commit_status == 200 {
+                    let root: Value = serde_json::from_slice(&request.body).unwrap();
+                    assert_eq!(root["generation"], state.root.generation);
+                    state.root.hash = root["hash"].as_str().unwrap().into();
+                    state.root.generation += 1;
+                    if state.corrupt_after_commit {
+                        let hash = state.root.hash.clone();
+                        state.blobs.insert(hash, b"invalid".to_vec());
+                    }
+                }
+                (
+                    state.commit_status,
+                    serde_json::to_vec(&state.root).unwrap(),
+                    state.root_delay,
+                )
+            } else {
+                state.root_reads += 1;
+                if state.guard_change && state.root_reads > 2 {
+                    state.root.generation += 1;
+                }
+                (
+                    200,
+                    serde_json::to_vec(&state.root).unwrap(),
+                    Duration::ZERO,
+                )
+            }
+        } else if let Some(hash) = request.path.strip_prefix("/sync/v3/files/") {
+            if request.method == "PUT" {
+                assert!(request.headers.contains_key("rm-filename"));
+                state.blobs.insert(hash.into(), request.body);
+                (201, vec![], Duration::ZERO)
+            } else {
+                state
+                    .blobs
+                    .get(hash)
+                    .map_or((404, b"missing".to_vec(), Duration::ZERO), |b| {
+                        (200, b.clone(), Duration::ZERO)
+                    })
+            }
+        } else {
+            (404, b"unknown endpoint".to_vec(), Duration::ZERO)
+        }
+    };
+    tokio::time::sleep(delay).await;
+    (
+        StatusCode::from_u16(status).unwrap(),
+        [(CONTENT_TYPE, "application/octet-stream")],
+        body,
+    )
+        .into_response()
+}
 impl Drop for Cloud {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
+        let _ = self.stop.take().unwrap().send(());
         self.thread.take().unwrap().join().unwrap();
     }
 }
