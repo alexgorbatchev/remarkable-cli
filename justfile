@@ -1,7 +1,14 @@
 set dotenv-load := false
 set positional-arguments
 
-default: check
+default:
+    @just --list
+
+# Prepare development dependencies
+setup:
+    rustup component add clippy rustfmt llvm-tools-preview
+    command -v cargo-llvm-cov >/dev/null || cargo install --locked cargo-llvm-cov
+    cargo fetch --locked
 
 run *args:
     cargo run --bin remarkable -- "$@"
@@ -28,9 +35,9 @@ check:
     cargo llvm-cov --all-targets --fail-under-lines 90
 
 build:
-    cargo build --bin remarkable
+    cargo build --release --bin remarkable
     mkdir -p bin
-    cp target/debug/remarkable bin/remarkable
+    cp target/release/remarkable bin/remarkable
 
 # Manual cloud/tablet workflow; every write goes through bin/remarkable.
 native-import-check *args: build
