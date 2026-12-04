@@ -52,7 +52,7 @@ Independent Rust package producing `remarkable`. The last Go revision is on the 
 
 ## Verification and boundaries
 
-- Whenever code changes runtime behavior, change a corresponding test file and measure at least 90% line coverage (`scripts/` excluded). Record red/green and genuine temporary-disable failures, restore implementation, then rerun checks.
+- For executable behavior changes, add or update meaningful behavioral tests and apply the coverage scope and metrics in the `programming` skill. Record red/green and genuine temporary-disable failures, restore implementation, then rerun checks.
 - Use real local HTTP servers and isolated subprocess homes. Bound waits; never infer cloud/tablet behavior from fixtures or previews. Tablet native editability remains a separate manual check.
 - Never read unrelated credentials or `.env`, expose bearer tokens, or make unrequested live cloud writes. Keep test tokens synthetic.
 - Use `rg`, never heredocs, `.tmp/` for evidence, and package-scoped formatting. Sibling path dependencies are independent repositories: never format, stage, reset, or edit them as a side effect.
