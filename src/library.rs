@@ -35,7 +35,7 @@ fn schema(text: impl Into<String>) -> Error {
     .into()
 }
 
-fn valid_hash(hash: &str) -> bool {
+pub(crate) fn valid_hash(hash: &str) -> bool {
     hash.len() == 64
         && hash
             .bytes()

@@ -4,7 +4,7 @@ description: Use when operating the remarkable CLI for cloud documents, native h
 author: alexgorbatchev
 metadata:
   created_on: 2026-09-30 09:29
-  last_modified: 2026-11-30 14:00
+  last_modified: 2026-12-09 15:10
   status: current
 ---
 
@@ -85,8 +85,8 @@ values:
 - `commit-unknown`: attempted root commit, result unconfirmed.
 - `committed`: root succeeded, verification failed.
 
-`doc import` and `doc upload` reject preflight conflicts, such as existing page content
-or an existing title, with an error and no state.
+`doc import` and `doc upload` reject preflight conflicts, such as existing page content,
+`expected_sha256` mismatches, or an existing title, with an error and no state.
 
 ## References
 

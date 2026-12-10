@@ -376,6 +376,7 @@ async fn import_validates_entire_mapping_before_writes_and_preserves_other_files
     let rows = [import::PageImport {
         source: rm.clone(),
         page: 0,
+        expected_sha256: None,
     }];
     let mut bytes = Vec::new();
     import::import(&client, DEST, &rows, &output, &mut bytes, &progress)
@@ -418,25 +419,30 @@ async fn import_validates_entire_mapping_before_writes_and_preserves_other_files
             import::PageImport {
                 source: rm.clone(),
                 page: 1,
+                expected_sha256: None,
             },
             import::PageImport {
                 source: rm.clone(),
                 page: 999,
+                expected_sha256: None,
             },
         ],
         vec![
             import::PageImport {
                 source: rm.clone(),
                 page: 1,
+                expected_sha256: None,
             },
             import::PageImport {
                 source: rm.clone(),
                 page: 1,
+                expected_sha256: None,
             },
         ],
         vec![import::PageImport {
             source: dir.path().join("missing.rm"),
             page: 1,
+            expected_sha256: None,
         }],
     ] {
         assert!(
@@ -467,6 +473,134 @@ async fn import_validates_entire_mapping_before_writes_and_preserves_other_files
     );
     assert!(import::empty_native(RM).is_err());
     import::empty_native(rmscene::HEADER_V6).unwrap();
+}
+
+#[tokio::test]
+async fn import_supports_compare_and_swap_replacement_with_expected_sha256() {
+    let cloud = Cloud::seeded();
+    let client = cloud.client();
+    let dir = tempdir();
+    let initial = dir.path().join("initial.rm");
+    let updated = dir.path().join("updated.rm");
+    std::fs::write(&initial, RM).unwrap();
+    std::fs::write(&updated, rmscene::HEADER_V6).unwrap();
+    let initial_sha = remarkable_cloud::content_hash(RM);
+    let wrong_sha = remarkable_cloud::content_hash(rmscene::HEADER_V6);
+
+    // Offline mapping validation accepts valid lowercase 64-hex and rejects malformed hashes.
+    let map_path = dir.path().join("map.json");
+    std::fs::write(
+        &map_path,
+        serde_json::to_vec(
+            &value!([{"source": "updated.rm", "page": 0, "expected_sha256": initial_sha}]),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let parsed = import::mapping(&map_path).unwrap();
+    assert_eq!(
+        parsed[0].expected_sha256.as_deref(),
+        Some(initial_sha.as_str())
+    );
+    for bad in ["short", &initial_sha.to_ascii_uppercase(), &"z".repeat(64)] {
+        std::fs::write(
+            &map_path,
+            serde_json::to_vec(
+                &value!([{"source": "updated.rm", "page": 0, "expected_sha256": bad}]),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(import::mapping(&map_path).is_err(), "{bad}");
+    }
+
+    // Seed page 0 with initial strokes; page 1 stays empty.
+    let output = Output::new(Mode::Agent);
+    import::import(
+        &client,
+        DEST,
+        &[import::PageImport {
+            source: initial.clone(),
+            page: 0,
+            expected_sha256: None,
+        }],
+        &output,
+        &mut Vec::new(),
+        &CommitProgress::default(),
+    )
+    .await
+    .unwrap();
+    let before = cloud.state.lock().unwrap().files(DEST);
+    let writes = cloud.state.lock().unwrap().writes();
+
+    // Invalid hash, empty-page CAS, and mismatched CAS all fail preflight with zero writes.
+    for rows in [
+        vec![import::PageImport {
+            source: updated.clone(),
+            page: 0,
+            expected_sha256: Some("not-a-hash".into()),
+        }],
+        vec![import::PageImport {
+            source: updated.clone(),
+            page: 1,
+            expected_sha256: Some(initial_sha.clone()),
+        }],
+        vec![import::PageImport {
+            source: updated.clone(),
+            page: 0,
+            expected_sha256: Some(wrong_sha.clone()),
+        }],
+    ] {
+        assert!(
+            import::import(
+                &client,
+                DEST,
+                &rows,
+                &output,
+                &mut Vec::new(),
+                &CommitProgress::default()
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(cloud.state.lock().unwrap().writes(), writes);
+    }
+
+    // Matching CAS replaces page 0 alongside an empty-page import on page 1 in one commit.
+    let progress = CommitProgress::default();
+    let mut out = Vec::new();
+    import::import(
+        &client,
+        DEST,
+        &[
+            import::PageImport {
+                source: updated.clone(),
+                page: 0,
+                expected_sha256: Some(initial_sha),
+            },
+            import::PageImport {
+                source: initial.clone(),
+                page: 1,
+                expected_sha256: None,
+            },
+        ],
+        &output,
+        &mut out,
+        &progress,
+    )
+    .await
+    .unwrap();
+    assert_eq!(progress.get(), UpdateState::Verified);
+    assert!(String::from_utf8(out).unwrap().contains("state: verified"));
+    let after = cloud.state.lock().unwrap().files(DEST);
+    assert_eq!(after[&format!("{DEST}/d0.rm")], rmscene::HEADER_V6);
+    assert_eq!(after[&format!("{DEST}/d1.rm")], RM);
+    for suffix in ["pdf", "content", "pagedata"] {
+        assert_eq!(
+            before[&format!("{DEST}.{suffix}")],
+            after[&format!("{DEST}.{suffix}")]
+        );
+    }
 }
 
 #[tokio::test]
@@ -577,6 +711,7 @@ async fn write_failures_retain_unknown_and_committed_progress() {
             &[import::PageImport {
                 source: rm,
                 page: 0,
+                expected_sha256: None,
             }],
             &Output::new(Mode::Agent),
             &mut Vec::new(),
@@ -1005,7 +1140,11 @@ async fn deadline_and_cancellation_keep_pending_root_commit_uncertain() {
         let dir = tempdir();
         let source = dir.path().join("source.rm");
         std::fs::write(&source, RM).unwrap();
-        let rows = [import::PageImport { source, page: 0 }];
+        let rows = [import::PageImport {
+            source,
+            page: 0,
+            expected_sha256: None,
+        }];
         let client = cloud.client();
         let progress = CommitProgress::default();
         let output = Output::new(Mode::Agent);

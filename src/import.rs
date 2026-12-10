@@ -1,10 +1,10 @@
 use crate::{
     error::{Error, Result, ResultExt, after_commit, message, read_file, settled},
     json,
-    library::Library,
+    library::{Library, valid_hash},
     output::Output,
 };
-use remarkable_cloud::{FileUpdate, UpdateState};
+use remarkable_cloud::{FileUpdate, UpdateState, content_hash};
 use serde::Deserialize;
 use std::{
     collections::HashSet,
@@ -16,6 +16,8 @@ use std::{
 pub struct PageImport {
     pub source: PathBuf,
     pub page: usize,
+    #[serde(default)]
+    pub expected_sha256: Option<String>,
 }
 pub fn mapping(path: &Path) -> Result<Vec<PageImport>> {
     let mut rows: Vec<PageImport> =
@@ -27,6 +29,13 @@ pub fn mapping(path: &Path) -> Result<Vec<PageImport>> {
         if row.source.as_os_str().is_empty() {
             return Err(message(format!(
                 "mapping row {index} requires source and nonnegative page"
+            )));
+        }
+        if let Some(hash) = &row.expected_sha256
+            && !valid_hash(hash)
+        {
+            return Err(message(format!(
+                "mapping row {index} expected_sha256 must be 64 lowercase hex characters"
             )));
         }
         if row.source.is_relative() {
@@ -125,7 +134,28 @@ pub async fn import(
                     )));
                 }
             }
-            if let Some(entry) = manifest.find(&name) {
+            if let Some(expected) = &row.expected_sha256 {
+                if !valid_hash(expected) {
+                    return Err(message(
+                        "expected_sha256 must be 64 lowercase hex characters",
+                    ));
+                }
+                let Some(entry) = manifest.find(&name) else {
+                    return Err(message(format!(
+                        "destination page is empty; expected sha256 {expected}"
+                    )));
+                };
+                let existing = library
+                    .fresh(&entry.hash, &name)
+                    .await
+                    .context("reading existing native page")?;
+                let actual = content_hash(&existing);
+                if actual != *expected {
+                    return Err(message(format!(
+                        "destination page sha256 mismatch: expected {expected}, got {actual}"
+                    )));
+                }
+            } else if let Some(entry) = manifest.find(&name) {
                 let bytes = library
                     .fresh(&entry.hash, &name)
                     .await

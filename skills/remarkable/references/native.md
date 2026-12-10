@@ -1,7 +1,7 @@
 ---
 metadata:
   created_on: 2026-10-07 07:04
-  last_modified: 2026-10-07 09:44
+  last_modified: 2026-12-09 15:10
   status: current
 ---
 
@@ -48,23 +48,26 @@ and `.content`; update metadata `lastModified`. Map future and historical ink al
 
 | Flag | Short | Type | Default | Behavior |
 | --- | --- | --- | --- | --- |
-| `--mapping` | — | `string` | `""` | Required nonempty path to a JSON array mapping native file paths to 0-based destination page indexes. |
+| `--mapping` | — | `string` | `""` | Required nonempty path to a JSON array mapping native file paths to 0-based destination page indexes, with optional `expected_sha256` for compare-and-swap replacement. |
 
 Mapping format; paths are absolute or relative to the mapping file's directory:
 
 ```json
 [
   {"source": "page-000.rm", "page": 0},
-  {"source": "page-457.rm", "page": 457}
+  {"source": "page-457.rm", "page": 457, "expected_sha256": "<64-hex>"}
 ]
 ```
 
 Require `source`/`page` per row; extract archives first. Reject unknown fields, empty
-mappings, duplicate or invalid indexes, missing files, and malformed blocks. Require
-initialized, unique destination IDs: a `doc upload --initialize-pages` document has them
-at once; an ordinary upload gets them when opened on the tablet and synced. Existing
+mappings, duplicate or invalid indexes, missing files, malformed blocks, and invalid
+`expected_sha256` values. Require initialized, unique destination IDs: a
+`doc upload --initialize-pages` document has them at once; an ordinary upload gets
+them when opened on the tablet and synced. Without `expected_sha256`, existing
 handwriting, text, annotations, or unsupported blocks cause page-specific conflicts;
-metadata-only destination files may be replaced.
+metadata-only destination files may be replaced. With `expected_sha256` (64 lowercase
+hex characters), preflight requires the destination `.rm` to exist with that exact
+SHA-256 and rejects missing or changed pages with no cloud writes.
 
 Preflight errors write no cloud data. Stage files/manifests, generation-check the
 commit, broadcast, then freshly verify every uploaded byte and document/page

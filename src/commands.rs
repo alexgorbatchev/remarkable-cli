@@ -172,12 +172,12 @@ pub fn raw_command() -> Command {
         )
         .subcommand(
             Command::new("import")
-                .about("Import native handwriting into empty pages of an existing document")
+                .about("Import native handwriting into initialized pages of an existing document")
                 .arg(positional("destination-uuid", v::uuid))
                 .arg(checked(
                     "mapping",
                     v::nonempty,
-                    "Required JSON file mapping native stroke paths to 0-based destination pages",
+                    "Required JSON file mapping native stroke paths to 0-based destination pages (optional expected_sha256 enables compare-and-swap replacement)",
                 ).required(true)),
         )
         .subcommand(
