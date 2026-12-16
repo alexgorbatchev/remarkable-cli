@@ -1,7 +1,7 @@
 ---
 metadata:
   created_on: 2026-10-07 07:04
-  last_modified: 2026-11-03 12:00
+  last_modified: 2026-12-16 07:59
   status: current
 ---
 
@@ -16,8 +16,6 @@ path (root first, then each folder by name and ID), name, then ID. Names compare
 case-folded (Unicode full folding), then by UTF-8 bytes; IDs by bytes; type is not a
 key. Deleted/trashed items and their descendants are excluded. Items whose parent chain misses
 the root (e.g. a missing parent or cycle) come last by parent ID.
-Agent TSV fields escape characters failing `unicode.IsPrint`, `\`, and invalid UTF-8 bytes
-using Go escapes; `strconv.UnquoteChar` decodes them.
 
 | Flag | Short | Type | Default | Behavior |
 | --- | --- | --- | --- | --- |
@@ -32,14 +30,10 @@ Print indented `*` bullets rooted at `/`; folder labels end in `/`; siblings sor
 `doc list`. When items cannot reach the root through folders, a final warning counts
 the omitted items and explains that a parent is missing, is not a folder, or is cyclic.
 List their IDs with `doc list`.
-Labels escape characters failing `unicode.IsPrint`, newlines, `\`, and invalid UTF-8 bytes
-using Go escapes; `strconv.UnquoteChar` decodes them.
 
 ## `remarkable doc inspect <id-or-name>`
 
-Print `ID`, `Name`, `Type`, `Format`, `Pages`, `Modified` key-value lines; values escape
-characters failing `unicode.IsPrint`, newlines, `\`, and invalid UTF-8 bytes using Go escapes
-decodable with `strconv.UnquoteChar`. `Pages` counts native pages; folders, and PDFs uploaded
+Print `ID`, `Name`, `Type`, `Format`, `Pages`, `Modified` key-value lines. `Pages` counts native pages; folders, and PDFs uploaded
 without `--initialize-pages` and not yet opened on the tablet, report 0.
 
 | Flag | Short | Type | Default | Behavior |
@@ -55,9 +49,8 @@ copied from a snippet match its page; an empty or whitespace-only query is an in
 error. Emit headerless `page-index<TAB>snippet` per matching page; no matches produce no
 rows. Each row covers its page's first counted match: the snippet holds the matched page
 text plus up to 20 characters (Unicode code points) before it and 40 after, with whitespace
-runs collapsed to single spaces and trimmed from both ends; characters failing `unicode.IsPrint`,
-`\`, and invalid UTF-8 bytes take Go escapes decodable with `strconv.UnquoteChar`. Escaped characters
-must be decoded before snippet text is reused as a search query.
+runs collapsed to single spaces and trimmed from both ends, escaped like other
+agent output; decode escapes before reusing snippet text as a search query.
 
 | Flag | Short | Type | Default | Behavior |
 | --- | --- | --- | --- | --- |

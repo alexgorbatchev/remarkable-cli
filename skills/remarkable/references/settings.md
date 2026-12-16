@@ -1,7 +1,7 @@
 ---
 metadata:
   created_on: 2026-10-07 07:04
-  last_modified: 2026-10-07 07:04
+  last_modified: 2026-12-16 07:59
   status: current
 ---
 
@@ -73,8 +73,3 @@ requires all transfer/preservation checks. Failures exit nonzero; after
 `commit-unknown`/`committed`, inspect both documents before retrying manually. Stdout can
 fail after an update. Five-minute timeout; evidence exposes revision IDs/filenames, not
 credentials.
-
-```sh
-AGENT=1 remarkable doc settings transfer 33333333-3333-4333-8333-333333333333 44444444-4444-4444-8444-444444444444 --mapping settings-map.json
-AGENT=1 remarkable doc settings transfer 33333333-3333-4333-8333-333333333333 44444444-4444-4444-8444-444444444444 --mapping settings-map.json --replace-viewport
-```

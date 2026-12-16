@@ -1,7 +1,7 @@
 ---
 metadata:
   created_on: 2026-10-07 07:04
-  last_modified: 2026-11-03 12:00
+  last_modified: 2026-12-16 07:59
   status: current
 ---
 
@@ -31,8 +31,7 @@ Composite background/handwriting into PNG. Emit `OK: Rendered page N to PATH`.
 Export all pages as `OUTPUT-DIR/DOCUMENT-NAME/page-NNN.FORMAT`, starting at `000`.
 Trim the document name and replace slash/backslash with `-`. Empty, dot, parent-directory,
 and NUL-containing names fail with the document ID before any output is created. Emit `written: PATH`
-or `skipped: PATH` per page; `PATH` escapes characters failing `unicode.IsPrint`, `\`,
-and invalid UTF-8 bytes using Go escapes decodable with `strconv.UnquoteChar`.
+or `skipped: PATH` per page, with `PATH` escaped like other agent output.
 Unsupported formats fail before export; PNG background download errors propagate.
 Page selection is unavailable.
 

@@ -4,60 +4,42 @@ description: Use when operating the remarkable CLI for cloud documents, native h
 author: alexgorbatchev
 metadata:
   created_on: 2026-09-30 09:29
-  last_modified: 2026-12-16 04:35
+  last_modified: 2026-12-16 07:59
   status: current
 ---
 
-Background-PDF operations (`doc search`, `doc links`, `doc cat --format pdf|text`,
-`doc render`, and PNG `doc sync`) use the document's PDF attachment and fail with
-the document ID when it is absent. Native stroke export remains available independently.
-
 ## Execution rules
 
-Set `AGENT=1` on every invocation or export it; select commands and options from
-the references indexed below. Headings specify exact positional arguments:
-`<required>` and `[optional]`. Commands accept only their listed options plus
-global flags (`global` reference); groups print help.
-
-- Resolve documents with `doc list` and prefer IDs; quote names and queries with
-  spaces. `<id-or-name>` accepts an ID, an exact case-sensitive display name, or a
-  slash-separated folder/document path. A name or path segment matching several
-  live items fails; deleted/trashed descendants are excluded. Stderr then tables `ID`, `FOLDER` (path from `/`), `REACHABLE`.
-  `no` means no path reaches it (an ancestor is missing, a
-  document, or looped); `FOLDER` then lists only live folders below that, or `-`.
-  Pass the chosen document's ID; find one in a folder with `doc list --folder <ID>`.
-- Search, `--page`, mappings, and link targets use 0-based indexes (tablet/PDF page - 1).
-- Read the exit status (below) and stdout. Agent tables are TSV with headers;
-  key-value output uses `key: value`; trees use indented `*` bullets.
-  Search/link results lack headers. A failed read exits nonzero, never as empty output.
-  Agent TSV cells, tree labels, key-value values, search snippets, link text,
-  and `doc sync` paths escape controls, whitespace characters that could split
-  rows/fields, `\`, and invalid UTF-8 bytes using Go escapes reversible with
-  `strconv.UnquoteChar`.
-- Redirect `doc cat` binary output to a file, preserving PDF and `.rm`
-  bytes. Keep stderr separate from stdout; `--debug` logs go to stderr.
-- A failure writes its error message to stderr once, without trailing whitespace,
-  prefixed `ERR: ` in agent mode or `[ERROR] ` in human mode. Invocation errors
-  print the command's usage screen before that message: unknown flags, wrong
-  argument counts, missing required flags, unparseable flag values (such as
-  `--page abc` or `--initialize-pages=maybe`), and values rejected without cloud or
-  file access (`--format`, negative `--page`, empty `doc sync` `--output-dir`,
-  empty `doc render`/`doc archive` `--output`, empty paths (`stroke inspect`,
-  `stroke export`, `doc upload`, `doc upload-check`), empty `--mapping`, upload
-  `--title`/`--folder`/`--evidence`, pairing-code length, non-UUID `doc import`
-  or `doc settings transfer` arguments, identical settings UUIDs, blank `doc search`
-  queries). Failures after a command starts, such as unreadable files or cloud
-  errors, print no usage.
-- Obtain the user's code before pairing, which overwrites credentials.
-  Keep tokens private; cloud commands can renew and persist credentials.
-  When the cloud rejects credentials or a pairing code, or the credentials file
-  is missing or holds no token, the error ends with `: run 'remarkable auth pair <code>' with a new code from https://my.remarkable.com/device/desktop/connect`.
-- Use `doc render` for PNG pages with backgrounds and strokes; `doc cat` SVG and
-  `stroke export` hold strokes only. Text extraction and search read PDF text layers.
-- `doc sync` skips solely by path existence. Use `--force` after cloud or DPI
-  changes; `skipped` establishes existence, not freshness.
-- If an installed binary rejects a listed command or option, check its
-  `--version` and select options from its own `AGENT=1 remarkable skill` and references.
+- Set `AGENT=1` on every invocation. Before running a command, print its reference
+  (indexed below); headings give exact positionals (`<required>`, `[optional]`), and
+  commands accept only their listed options plus global flags. Groups print help.
+- Resolve documents with `doc list` and pass IDs. `<id-or-name>` also accepts an exact
+  case-sensitive display name or a slash-separated folder/document path (quote spaces).
+  An ambiguous name fails with exit 1 and a stderr table `ID`, `FOLDER`, `REACHABLE`
+  (`no`: no path reaches it); pick the ID, or narrow with `doc list --folder <ID>`.
+  Deleted/trashed items and their descendants are excluded.
+- Page indexes (`--page`, search, mappings, link targets) are 0-based: tablet/PDF page - 1.
+- Agent output: tables are TSV with headers, key-value output is `key: value`, trees are
+  indented `*` bullets, search/link results have no header. Cells, labels, values,
+  snippets, link text and `doc sync` paths escape characters failing Go's `unicode.IsPrint`,
+  `\` and invalid UTF-8 with Go escapes, reversible with `strconv.UnquoteChar`. A failed
+  read exits nonzero, never as empty output.
+- `doc search`, `doc links`, `doc cat --format pdf|text`, `doc render` and PNG `doc sync`
+  need the document's background PDF and fail with the document ID without one. Native
+  stroke export works regardless. `doc render` composites background and strokes to PNG;
+  `doc cat` SVG and `stroke export` hold strokes only.
+- Redirect `doc cat` binary output to a file. Keep stderr separate; `--debug` logs go there.
+- Errors go to stderr once, prefixed `ERR: ` (agent) or `[ERROR] ` (human). Invocation
+  errors (bad flags, argument counts, values rejected before cloud or file access) print
+  usage first; failures after a command starts do not.
+- Obtain the user's code before `auth pair`, which overwrites credentials. Keep tokens
+  private; cloud commands may renew and persist credentials. Rejected or missing
+  credentials end their error with the `remarkable auth pair <code>` instruction and the
+  `https://my.remarkable.com/device/desktop/connect` URL.
+- `doc sync` skips any existing path; use `--force` after cloud or DPI changes, since
+  `skipped` means present, not fresh.
+- If an installed binary rejects a listed command or option, check `--version` and use
+  that binary's own `AGENT=1 remarkable skill` and references.
 
 ## Exit status
 
@@ -65,35 +47,31 @@ global flags (`global` reference); groups print help.
 | --- | --- |
 | `0` | Success. |
 | `1` | Invocation error, a name matching several items (pass an ID), or any other failure. |
-| `3` | A document or item named by an argument or by `upload-check` evidence, or a local file or directory, does not exist, or `--page` exceeds the document. |
-| `4` | Credentials are missing, hold no token, or were rejected (HTTP 401/403): pair again. |
-| `5` | The cloud, or a proxy to it, is unreachable, timed out, sent a response that failed partway, or failed (HTTP 5xx/408/429): retry later. A refused TLS handshake or certificate exits 1. |
+| `3` | A named document, item, upload evidence target, local file or directory does not exist, or `--page` exceeds the document. |
+| `4` | Credentials are missing, empty, or rejected (HTTP 401/403): pair again. |
+| `5` | Cloud or proxy unreachable, timed out, cut off, or HTTP 5xx/408/429: retry later. A refused TLS handshake or certificate exits 1. |
 | `6` | A write sent its root commit (`commit-unknown`, `committed`): inspect fresh evidence before recovery or further creation. |
 
-With several causes: 6, then 4, 5, 3. `staged` and other write failures exit by cause.
-Status 2 is never used. An unrecovered panic exits 101. A proxy that refuses CONNECT
-can exit 1 because its HTTP status is not available.
+With several causes: 6, then 4, 5, 3; `staged` exits by cause. Status 2 is never used; an unrecovered panic exits 101.
 
 ## Write states
 
-`doc import`, `doc upload`, and `doc settings transfer` report one of these `state`
-values:
+`doc import`, `doc upload`, and `doc settings transfer` report `state`:
 
 - `verified`: root commit, native byte comparison, and associations passed.
-- `staged`: uncommitted changes; unreferenced blobs may exist; includes generation
+- `staged`: nothing committed (unreferenced blobs may exist); includes generation
   conflicts and destination changes found after preflight.
-- `commit-unknown`: attempted root commit, result unconfirmed.
+- `commit-unknown`: root commit attempted, result unconfirmed.
 - `committed`: root succeeded, verification failed.
 
-`doc import` and `doc upload` reject preflight conflicts, such as existing page content,
-`expected_sha256` mismatches, or an existing title, with an error and no state.
+`doc import` and `doc upload` reject preflight conflicts (existing page content,
+`expected_sha256` mismatch, existing title) with an error and no state.
 
 ## References
 
-Each reference holds the complete contract of the commands it documents: positional
-arguments, every flag with its shorthand, type, and default, accepted formats, output,
-and side effects. Print the reference for a command before running it, using the exact
-command below. `remarkable skill reference list` lists every topic with its commands.
+Each reference is the complete contract of its commands: positionals, every flag with
+shorthand, type and default, formats, output, and side effects.
+`remarkable skill reference list` lists every topic with its commands.
 
 | Print with | Read before |
 | --- | --- |
@@ -109,14 +87,12 @@ command below. `remarkable skill reference list` lists every topic with its comm
 
 ## `remarkable skill`
 
-Print the embedded SKILL.md, including frontmatter, byte-for-byte in either mode.
-Works offline without credentials or repository files. Redirect stdout to save it.
+Print this file, including frontmatter, byte-for-byte in either mode, offline.
 
 ## `remarkable skill install <dir>`
 
-Use Git to copy this skill and its reference files to `<dir>/remarkable`.
-Create missing parents, refuse an existing destination, and print
-`installed: <path>` on success.
+Copy this skill and its references with Git to `<dir>/remarkable`; refuses an existing
+destination and prints `installed: <path>`.
 
 ## `remarkable skill reference`
 
@@ -124,36 +100,17 @@ Reference group: `list`, `cat`.
 
 ## `remarkable skill reference list`
 
-List each command documented in a reference with that reference's topic: TSV
-`TOPIC`, `COMMAND` in agent mode, a table in human mode. Topics sort by name; commands
-keep reference order. Works offline without credentials or repository files.
+Offline TSV `TOPIC`, `COMMAND` (a table in human mode), topics by name, commands in
+reference order.
 
 ## `remarkable skill reference cat <topic>`
 
-Print the reference for `<topic>`, a `TOPIC` from `skill reference list`, including
-frontmatter, byte-for-byte in either mode. Works offline without credentials or
-repository files. Any other topic is an invocation error.
-
-## Workflow examples
-
-```sh
-export AGENT=1
-remarkable auth status
-remarkable doc list --type DocumentType --query "Daily" --limit 10
-remarkable doc inspect "2026 - Daily" --pages
-remarkable doc search "2026 - Daily" "Oct 1" --word
-remarkable doc links "2026 - Daily" --page 0
-remarkable doc cat "2026 - Daily" --page 0 --format text
-remarkable doc cat "2026 - Daily" --page 0 --format rm > page-000.rm
-remarkable stroke inspect page-000.rm
-remarkable stroke export page-000.rm --output page-000.svg
-remarkable doc render "2026 - Daily" --page 0 --dpi 200 --output page-000.png
-remarkable doc sync "2026 - Daily" --output-dir exports --format png --force
-remarkable doc archive "2026 - Daily" --output daily-native.zip
-remarkable doc upload planner.pdf --title "2027 - Daily" --evidence upload.json --initialize-pages
-remarkable doc import 44444444-4444-4444-8444-444444444444 --mapping import-map.json
-```
+Print the reference for `<topic>` byte-for-byte, offline. An unknown topic is an
+invocation error.
 
 ## Contributing fixes
 
-When `remarkable` hits a verified bug or diverges from this skill, automatically file a PR (or an issue if unfixable) on `https://github.com/alexgorbatchev/remarkable-cli` after checking for duplicates, redacting caller data and secrets, then continue the user's task.
+When you verify a bug in this tool or a mismatch between this skill and the tool, fix it in
+<https://github.com/alexgorbatchev/remarkable-cli> with a regression test that fails without the fix, and open a
+pull request. Use a minimal sanitized reproduction; keep raw logs, transcripts, credentials, private
+endpoints and caller data out of the pull request.
