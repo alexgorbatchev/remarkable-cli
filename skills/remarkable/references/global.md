@@ -25,7 +25,7 @@ Resolve credentials in this order: `--config`, `REMARKABLE_CONFIG`, an existing
 `$XDG_CONFIG_HOME/remarkable-cli/credentials` (default XDG base: `~/.config`),
 then `~/.rmapi`; without that XDG file or an override, pairing writes `~/.rmapi`.
 Credentials use rmapi `devicetoken: ...` and `usertoken: ...` lines; JSON is rejected.
-The former XDG `config.json` filename is no longer selected automatically.
+A `config.json` file in that XDG directory is not read.
 
 Resolve the cache in this order: `--cache-dir`, `REMARKABLE_CACHE_DIR`,
 `$XDG_CACHE_HOME/remarkable-cli` (default XDG base: `~/.cache`). Set `REMARKABLE_HOST`

@@ -4,7 +4,7 @@ description: Use when operating the remarkable CLI for cloud documents, native h
 author: alexgorbatchev
 metadata:
   created_on: 2026-09-30 09:29
-  last_modified: 2026-12-09 15:10
+  last_modified: 2026-12-16 04:35
   status: current
 ---
 
