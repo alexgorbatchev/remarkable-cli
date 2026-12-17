@@ -1,6 +1,6 @@
 [package]
 name = "remarkable-cli"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2024"
 description = "High-performance, generic CLI gateway for reMarkable Cloud Sync v3"
 license = "MIT"
