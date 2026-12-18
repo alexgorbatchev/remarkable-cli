@@ -4,7 +4,7 @@ description: Use when operating the remarkable CLI for cloud documents, native h
 author: alexgorbatchev
 metadata:
   created_on: 2026-09-30 09:29
-  last_modified: 2026-12-16 07:59
+  last_modified: 2026-12-18 12:12
   status: current
 ---
 
@@ -56,7 +56,7 @@ With several causes: 6, then 4, 5, 3; `staged` exits by cause. Status 2 is never
 
 ## Write states
 
-`doc import`, `doc upload`, and `doc settings transfer` report `state`:
+`doc create`, `doc import`, `doc push`, `doc upload`, and `doc settings transfer` report `state`:
 
 - `verified`: root commit, native byte comparison, and associations passed.
 - `staged`: nothing committed (unreferenced blobs may exist); includes generation
@@ -64,8 +64,9 @@ With several causes: 6, then 4, 5, 3; `staged` exits by cause. Status 2 is never
 - `commit-unknown`: root commit attempted, result unconfirmed.
 - `committed`: root succeeded, verification failed.
 
-`doc import` and `doc upload` reject preflight conflicts (existing page content,
-`expected_sha256` mismatch, existing title) with an error and no state.
+`doc create`, `doc import`, `doc push`, and `doc upload` reject preflight conflicts
+(existing page content, `expected_sha256` mismatch, existing title) with an error and
+no state.
 
 ## References
 
@@ -79,11 +80,11 @@ shorthand, type and default, formats, output, and side effects.
 | `AGENT=1 remarkable skill reference cat completion` | `completion`, `completion bash`, `completion zsh`, `completion fish`, `completion powershell`: shell completion scripts. |
 | `AGENT=1 remarkable skill reference cat documents` | `doc`, `doc list`, `doc tree`, `doc inspect`, `doc search`, `doc links`: finding documents, page counts, PDF text search, hyperlinks. |
 | `AGENT=1 remarkable skill reference cat global` | `remarkable` and `help`: global flags, credential and cache locations, environment variables, HTTP timeouts, retries, redirects. |
-| `AGENT=1 remarkable skill reference cat native` | `doc archive`, `doc import`: native ZIP snapshots and stroke import mappings. |
+| `AGENT=1 remarkable skill reference cat native` | `doc archive`, `doc import`, `doc push`: native ZIP snapshots, stroke imports, and single-page stroke push. |
 | `AGENT=1 remarkable skill reference cat pages` | `doc cat`, `doc render`, `doc sync`: PDF, text, `.rm`, SVG, and PNG page output. |
 | `AGENT=1 remarkable skill reference cat settings` | `doc settings`, `doc settings transfer`: page tag and viewport transfer. |
 | `AGENT=1 remarkable skill reference cat strokes` | `stroke`, `stroke inspect`, `stroke export`: local `.rm` files. |
-| `AGENT=1 remarkable skill reference cat upload` | `doc upload`, `doc upload-check`: new PDF documents, optional native page initialization, and their recovery evidence. |
+| `AGENT=1 remarkable skill reference cat upload` | `doc create`, `doc upload`, `doc upload-check`: blank native notebooks, new PDF documents, and recovery evidence. |
 
 ## `remarkable skill`
 

@@ -16,9 +16,12 @@ fn native_upload_files_reject_inconsistent_identity_instead_of_panicking() {
     let page = "22222222-2222-4222-8222-222222222222";
     let mut evidence = upload::Evidence {
         version: 1,
+        file_type: String::new(),
         title: "Test".into(),
         folder: String::new(),
         pages: 1,
+        orientation: String::new(),
+        template: String::new(),
         native_pages: upload::INITIALIZED.into(),
         author_uuid: "33333333-3333-4333-8333-333333333333".into(),
         page_ids: vec![page.into()],
@@ -248,6 +251,87 @@ fn path_and_offline_input_validation_prevent_escape_and_preserve_names() {
     assert!(v::folder("").is_ok());
     assert!(v::folder("bad").is_err());
     assert!(v::nonempty("").is_err());
+    assert_eq!(v::page_count("1"), Ok(1));
+    assert_eq!(v::page_count("816"), Ok(816));
+    assert_eq!(v::page_count("0x10"), Ok(16));
+    for bad in ["0", "-1", "817", "bad"] {
+        assert!(v::page_count(bad).is_err(), "{bad}");
+    }
+    assert_eq!(v::orientation("portrait").unwrap(), "portrait");
+    assert_eq!(v::orientation(" LANDSCAPE ").unwrap(), "landscape");
+    for bad in ["", "diagonal"] {
+        assert!(v::orientation(bad).is_err(), "{bad}");
+    }
+    assert_eq!(v::template("Blank").unwrap(), "Blank");
+    assert_eq!(v::template("Grid small").unwrap(), "Grid small");
+    for bad in ["", "   ", "Blank\n", "a\0b"] {
+        assert!(v::template(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn notebook_files_reject_invalid_inputs_and_omit_pdf_and_redirections() {
+    let id = "11111111-1111-4111-8111-111111111111";
+    let p0 = "22222222-2222-4222-8222-222222222222";
+    let p1 = "44444444-4444-4444-8444-444444444444";
+    let base = upload::Evidence {
+        version: 1,
+        file_type: upload::FILE_TYPE_NOTEBOOK.into(),
+        title: "Art".into(),
+        folder: String::new(),
+        pages: 2,
+        orientation: "landscape".into(),
+        template: "Grid small".into(),
+        native_pages: upload::INITIALIZED.into(),
+        author_uuid: "33333333-3333-4333-8333-333333333333".into(),
+        page_ids: vec![p0.into(), p1.into()],
+        result: remarkable_cloud::CreateResult {
+            id: id.into(),
+            ..Default::default()
+        },
+        files: vec![],
+    };
+    let mut bad = base.clone();
+    bad.file_type = "pdf".into();
+    assert!(upload::notebook_files(id, &bad).is_err());
+    bad = base.clone();
+    bad.native_pages = upload::PENDING.into();
+    assert!(upload::notebook_files(id, &bad).is_err());
+    bad = base.clone();
+    bad.orientation = "diagonal".into();
+    assert!(upload::notebook_files(id, &bad).is_err());
+    bad = base.clone();
+    bad.template = "Bad\nLine".into();
+    assert!(upload::notebook_files(id, &bad).is_err());
+    bad = base.clone();
+    bad.page_ids = vec![p0.into(), p0.into()];
+    assert!(upload::notebook_files(id, &bad).is_err());
+
+    let files = upload::notebook_files(id, &base).unwrap();
+    assert_eq!(files.len(), 3);
+    assert!(files.iter().all(|f| !f.name.ends_with(".pdf")));
+    let pagedata = files
+        .iter()
+        .find(|f| f.name == format!("{id}.pagedata"))
+        .unwrap();
+    assert_eq!(pagedata.data, b"Grid small\nGrid small\n");
+    let content = files
+        .iter()
+        .find(|f| f.name == format!("{id}.content"))
+        .unwrap();
+    let parsed: serde_json::Value = serde_json::from_slice(&content.data).unwrap();
+    assert_eq!(parsed["fileType"], "notebook");
+    assert_eq!(parsed["formatVersion"], 2);
+    assert_eq!(parsed["orientation"], "landscape");
+    assert_eq!(parsed["pageCount"], 2);
+    assert_eq!(parsed["cPages"]["original"]["value"], -1);
+    assert_eq!(parsed["cPages"]["pages"].as_array().unwrap().len(), 2);
+    assert!(parsed["cPages"]["pages"][0].get("redir").is_none());
+    assert_eq!(
+        parsed["cPages"]["pages"][0]["template"]["value"],
+        "Grid small"
+    );
+    upload::check_identity(&base, &content.data).unwrap();
 }
 
 #[test]
@@ -341,6 +425,48 @@ fn native_command_tree_rejects_invalid_offline_flags_before_credentials() {
         vec!["doc", "search", "id", " "],
         vec!["doc", "upload", "a.pdf", "--title=", "--evidence=e.json"],
         vec!["doc", "import", "bad", "--mapping=m.json"],
+        vec!["doc", "create", "--evidence=e.json"],
+        vec!["doc", "create", "--title=", "--evidence=e.json"],
+        vec![
+            "doc",
+            "create",
+            "--title=T",
+            "--pages=0",
+            "--evidence=e.json",
+        ],
+        vec![
+            "doc",
+            "create",
+            "--title=T",
+            "--pages=817",
+            "--evidence=e.json",
+        ],
+        vec![
+            "doc",
+            "create",
+            "--title=T",
+            "--orientation=bad",
+            "--evidence=e.json",
+        ],
+        vec![
+            "doc",
+            "create",
+            "--title=T",
+            "--template=",
+            "--evidence=e.json",
+        ],
+        vec![
+            "doc",
+            "create",
+            "--title=T",
+            "--folder=bad",
+            "--evidence=e.json",
+        ],
+        vec!["doc", "create", "--title=T"],
+        vec!["doc", "push", "id", "a.rm"],
+        vec!["doc", "push", "id", "a.rm", "--page=-1"],
+        vec!["doc", "push", "id", "", "--page=0"],
+        vec!["doc", "push", "id", "a.rm", "--page=0", "--replace=maybe"],
     ] {
         assert!(
             commands::raw_command()

@@ -83,6 +83,31 @@ pub fn index(value: &str) -> std::result::Result<usize, String> {
         Err(_) => Err("page index must be 0 or greater".into()),
     }
 }
+pub fn page_count(value: &str) -> std::result::Result<usize, String> {
+    let count = crate::numbers::integer(value)?;
+    if (1..=816).contains(&count) {
+        Ok(count as usize)
+    } else {
+        Err("page count must be between 1 and 816".into())
+    }
+}
+pub fn orientation(value: &str) -> std::result::Result<String, String> {
+    let value = value.trim().to_ascii_lowercase();
+    if ["portrait", "landscape"].contains(&value.as_str()) {
+        Ok(value)
+    } else {
+        Err(format!(
+            "unsupported orientation {value:?} (choose from: portrait, landscape)"
+        ))
+    }
+}
+pub fn template(value: &str) -> std::result::Result<String, String> {
+    if value.trim().is_empty() || value.chars().any(char::is_control) {
+        Err("template must be nonempty and contain no control characters".into())
+    } else {
+        Ok(value.into())
+    }
+}
 /// The directory name `doc sync` exports a document into.
 pub fn document_dir(title: &str, id: &str) -> std::result::Result<String, String> {
     let value = title.replace(['/', '\\'], "-").trim().to_string();

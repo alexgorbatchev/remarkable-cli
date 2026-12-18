@@ -1,7 +1,7 @@
 ---
 metadata:
   created_on: 2026-10-07 07:04
-  last_modified: 2026-12-09 15:10
+  last_modified: 2026-12-18 12:12
   status: current
 ---
 
@@ -11,46 +11,30 @@ Save a complete native snapshot as a ZIP at an explicit output path.
 
 | Flag | Short | Type | Default | Behavior |
 | --- | --- | --- | --- | --- |
-| `--output` | `-o` | `string` | `""` | Required nonempty ZIP destination; preserve every existing path, including a path created during export. |
+| `--output` | `-o` | `string` | `""` | Required nonempty ZIP destination; preserve every existing path, including one created during export. |
 
-Require an existing parent with hard-link support. Write a `0600` temporary ZIP
-beside the destination; publish only after verification. Export every manifest
-entry, requiring `.content`/`.metadata`, with this layout:
+Require an existing parent with hard-link support. Write a `0600` temporary ZIP beside the
+destination and publish only after verification. Export every manifest entry (requiring
+`.content`/`.metadata`): `files/<original-native-name>` (unchanged bytes including PDF,
+pagedata, strokes, deleted-page files, and unknown attachments), `evidence/document.docSchema`,
+and `evidence/snapshot.json` (`format_version` 1, `document_id`, `document_hash`, `root`,
+`manifest_sha256`, `files`). Fetch everything fresh, verify SHA-256/sizes and manifest
+address, and recheck the pinned root after download; any root change fails.
 
-- `files/<original-native-name>`: every native attachment with unchanged
-  names and bytes, including raw content/metadata, PDF, pagedata, strokes,
-  metadata-only strokes, deleted-page files, and unknown attachments present.
-- `evidence/document.docSchema`: unchanged document manifest bytes.
-- `evidence/snapshot.json`: `format_version` 1, `document_id`,
-  `document_hash`, `root` (`hash`, `generation`, `schemaVersion`),
-  `manifest_sha256`, and `files` containing `name`, `hash`, `sha256`, `size`.
-
-Raw bytes preserve both page schemas, IDs, PDF redirections, inserted/deleted
-state, tags, and viewport settings. Extract `files/` for explicit mappings.
-Fetch every file/manifest fresh; verify SHA-256 and sizes, the manifest address
-against ordered binary file hashes, and the raw manifest's separate SHA-256.
-Pin a fresh root; recheck hash/generation/schema version after download. Any root
-change, including another document, fails. Compare later exports for preservation.
-
-Emit `state: verified`, `output`, `document_id`, `document_hash`, `root_hash`,
-`generation`, `manifest_sha256`, then agent TSV `NAME`, `HASH`, `SHA256`, `BYTES`.
-Success requires complete downloads, hashes, and the final revision check.
-
-Five-minute total timeout. Errors remove temporary data and preserve existing
-outputs; export changes no cloud documents, but may renew credentials. Stdout can
-fail after ZIP publication: inspect the path before retrying at an unused path.
+Emit `state: verified`, `output`, `document_id`, `document_hash`, `root_hash`, `generation`,
+`manifest_sha256`, then agent TSV `NAME`, `HASH`, `SHA256`, `BYTES`. Five-minute timeout.
+Errors remove temp data and preserve existing outputs; inspect path if stdout fails.
 
 ## `remarkable doc import <destination-uuid>`
 
-Import local v6 `.rm` files into initialized destination pages using a required
-mapping. Preserve bytes, layers, coordinates, metadata-only files, destination PDF,
-and `.content`; update metadata `lastModified`. Map future and historical ink alike.
+Import local v6 `.rm` files into initialized destination pages using a mapping JSON file.
+Preserve bytes, layers, coordinates, destination PDF, and `.content`; update `lastModified`.
 
 | Flag | Short | Type | Default | Behavior |
 | --- | --- | --- | --- | --- |
-| `--mapping` | — | `string` | `""` | Required nonempty path to a JSON array mapping native file paths to 0-based destination page indexes, with optional `expected_sha256` for compare-and-swap replacement. |
+| `--mapping` | — | `string` | `""` | Required nonempty JSON array mapping stroke paths to 0-based page indexes, with optional `expected_sha256` for CAS replacement. |
 
-Mapping format; paths are absolute or relative to the mapping file's directory:
+Mapping format (paths absolute or relative to mapping directory):
 
 ```json
 [
@@ -59,23 +43,39 @@ Mapping format; paths are absolute or relative to the mapping file's directory:
 ]
 ```
 
-Require `source`/`page` per row; extract archives first. Reject unknown fields, empty
-mappings, duplicate or invalid indexes, missing files, malformed blocks, and invalid
-`expected_sha256` values. Require initialized, unique destination IDs: a
-`doc upload --initialize-pages` document has them at once; an ordinary upload gets
-them when opened on the tablet and synced. Without `expected_sha256`, existing
-handwriting, text, annotations, or unsupported blocks cause page-specific conflicts;
-metadata-only destination files may be replaced. With `expected_sha256` (64 lowercase
-hex characters), preflight requires the destination `.rm` to exist with that exact
-SHA-256 and rejects missing or changed pages with no cloud writes.
+Require `source`/`page` per row; reject unknown fields, empty mappings, duplicate/invalid
+indexes, missing/malformed files, and invalid `expected_sha256`. Require initialized unique
+page IDs (`doc create`, `doc upload --initialize-pages`, or tablet-opened docs). Without
+`expected_sha256`, existing handwriting/text/annotations conflict; metadata-only files may be
+replaced. With `expected_sha256` (64 lowercase hex), preflight requires the destination `.rm`
+to match that exact SHA-256 with no cloud writes on mismatch.
 
-Preflight errors write no cloud data. Stage files/manifests, generation-check the
-commit, broadcast, then freshly verify every uploaded byte and document/page
-association. Five-minute total timeout.
+Stage files/manifests, generation-check commit, broadcast, and freshly verify all bytes and
+associations (5-minute timeout). Emit `state`, `uploaded` per verified file, and TSV `PAGE`,
+`PAGE ID`, `SOURCE`, `STATE`. Test tablet editability separately on a disposable document.
 
-Emit `state: STATE`, `uploaded: NAME` per verified file (including metadata), and
-TSV `PAGE`, `PAGE ID`, `SOURCE`, `STATE` after transfer starts. Read the state
-as one of the skill's write states.
+## `remarkable doc push <id-or-name> <file.rm>`
 
-Failures exit nonzero; inspect the destination before recovery. Separately test
-select/move/erase on a disposable tablet document to establish native editability.
+Push a single local v6 `.rm` file onto an initialized 0-based page index without a mapping
+file. Validate `<file.rm>` offline before credentials or network; preserve `.content`,
+`.pagedata`, PDF, and other pages, updating metadata `lastModified`.
+
+| Flag | Short | Type | Default | Behavior |
+| --- | --- | --- | --- | --- |
+| `--page` | — | `int` | — | Required 0-based destination page index. |
+| `--replace` | — | `bool` | `false` | Inspect current page SHA-256 and replace via generation-checked compare-and-swap. |
+
+```sh
+AGENT=1 remarkable doc push "Sketchbook" page0.rm --page 0 --replace
+```
+
+Resolves `<id-or-name>` by UUID, exact display name, or folder path; requires a document with
+initialized unique page IDs (out-of-bounds `--page` exits 3). Without `--replace`, existing
+handwriting, text, or annotations fail preflight with zero cloud writes (metadata-only files
+may be replaced). With `--replace`, inspects the fresh destination `.rm` SHA-256 (if present)
+and guards the commit against both destination manifest changes and root generation conflicts,
+rejecting concurrent cloud edits safely without manual hash copying.
+
+Five-minute timeout. Emit `state`, `document_id`, `page`, `page_id`, `source`, `sha256`,
+optional `replaced_sha256` (when replacing an existing `.rm`), and `uploaded` per verified
+file. Uncertain or committed write failures exit 6; inspect destination before retrying.

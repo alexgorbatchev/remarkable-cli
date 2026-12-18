@@ -1469,3 +1469,796 @@ fn pairing_creates_fallback_credentials_and_config_failures_print_once() {
         .unwrap();
     assert_eq!(result.status.code(), Some(1));
 }
+
+#[tokio::test]
+async fn notebook_create_and_recovery_cover_portrait_landscape_multipage_and_conflicts() {
+    let cloud = Cloud::seeded();
+    let client = cloud.client();
+    let dir = tempdir();
+
+    // 1. Portrait 1-page default Blank notebook in root.
+    let portrait_ev = dir.path().join("portrait.json");
+    let progress = CommitProgress::default();
+    let mut out = Vec::new();
+    upload::create(
+        &client,
+        upload::CreateOptions {
+            title: "Portrait Notes",
+            folder: "",
+            pages: 1,
+            orientation: "portrait",
+            template: "Blank",
+            evidence: &portrait_ev,
+        },
+        &Output::new(Mode::Agent),
+        &mut out,
+        &progress,
+    )
+    .await
+    .unwrap();
+    assert_eq!(progress.get(), UpdateState::Verified);
+    let out_text = String::from_utf8(out).unwrap();
+    assert!(out_text.contains("file_type: notebook"));
+    assert!(out_text.contains("orientation: portrait"));
+    assert!(out_text.contains("template: Blank"));
+    assert!(out_text.contains("state: verified"));
+    let mut e = upload::read_evidence(&portrait_ev).unwrap();
+    assert_eq!(e.file_type, upload::FILE_TYPE_NOTEBOOK);
+    assert_eq!(e.orientation, "portrait");
+    assert_eq!(e.template, "Blank");
+    assert_eq!(e.pages, 1);
+    assert_eq!(e.page_ids.len(), 1);
+    assert_eq!(e.files.len(), 3);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&portrait_ev)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+    let files = cloud.state.lock().unwrap().files(&e.result.id);
+    assert_eq!(files.len(), 3);
+    assert!(!files.contains_key(&format!("{}.pdf", e.result.id)));
+    assert_eq!(files[&format!("{}.pagedata", e.result.id)], b"Blank\n");
+    let content_json: Value =
+        serde_json::from_slice(&files[&format!("{}.content", e.result.id)]).unwrap();
+    assert_eq!(content_json["fileType"], "notebook");
+    assert_eq!(content_json["formatVersion"], 2);
+    assert_eq!(content_json["orientation"], "portrait");
+    assert_eq!(content_json["cPages"]["original"]["value"], -1);
+    assert!(content_json["cPages"]["pages"][0].get("redir").is_none());
+    upload::check(&client, &mut e).await.unwrap();
+    assert_eq!(e.result.state, UpdateState::Verified);
+
+    // 2. Landscape 3-page custom template notebook in FOLDER.
+    let landscape_ev = dir.path().join("landscape.json");
+    upload::create(
+        &client,
+        upload::CreateOptions {
+            title: "Landscape Sketch",
+            folder: FOLDER,
+            pages: 3,
+            orientation: "landscape",
+            template: "Grid small",
+            evidence: &landscape_ev,
+        },
+        &Output::new(Mode::Human),
+        &mut Vec::new(),
+        &CommitProgress::default(),
+    )
+    .await
+    .unwrap();
+    let mut le = upload::read_evidence(&landscape_ev).unwrap();
+    assert_eq!(le.pages, 3);
+    assert_eq!(le.page_ids.len(), 3);
+    assert_eq!(le.folder, FOLDER);
+    assert_eq!(le.orientation, "landscape");
+    assert_eq!(le.template, "Grid small");
+    let lfiles = cloud.state.lock().unwrap().files(&le.result.id);
+    assert_eq!(
+        lfiles[&format!("{}.pagedata", le.result.id)],
+        b"Grid small\nGrid small\nGrid small\n"
+    );
+    let lcontent: Value =
+        serde_json::from_slice(&lfiles[&format!("{}.content", le.result.id)]).unwrap();
+    let expected_order = upload::page_order(3).unwrap();
+    for (i, row) in lcontent["cPages"]["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(row["id"], le.page_ids[i]);
+        assert_eq!(row["idx"]["value"], expected_order[i]);
+        assert_eq!(row["template"]["value"], "Grid small");
+        assert!(row.get("redir").is_none());
+    }
+    upload::check(&client, &mut le).await.unwrap();
+
+    // 3. Evidence validation and check_identity reject tampered notebook/PDF fields.
+    let mut bad = le.clone();
+    bad.file_type = "epub".into();
+    assert!(upload::validate_evidence(&bad).is_err());
+    bad = le.clone();
+    bad.native_pages = upload::PENDING.into();
+    assert!(upload::validate_evidence(&bad).is_err());
+    bad = le.clone();
+    bad.orientation = "diagonal".into();
+    assert!(upload::validate_evidence(&bad).is_err());
+    bad = le.clone();
+    bad.template.clear();
+    assert!(upload::validate_evidence(&bad).is_err());
+    bad = le.clone();
+    bad.files.push(upload::UploadFile {
+        name: format!("{}.pdf", le.result.id),
+        sha256: remarkable_cloud::content_hash(PDF),
+        size: PDF.len() as i64,
+    });
+    assert!(upload::validate_evidence(&bad).is_err());
+    let mut bad_pdf = e.clone();
+    bad_pdf.file_type.clear();
+    assert!(upload::validate_evidence(&bad_pdf).is_err());
+
+    let mut wrong_type = lcontent.clone();
+    wrong_type["fileType"] = value!("pdf");
+    assert!(upload::check_identity(&le, &serde_json::to_vec(&wrong_type).unwrap()).is_err());
+    let mut wrong_orient = lcontent.clone();
+    wrong_orient["orientation"] = value!("portrait");
+    assert!(upload::check_identity(&le, &serde_json::to_vec(&wrong_orient).unwrap()).is_err());
+    let mut with_redir = lcontent.clone();
+    with_redir["cPages"]["pages"][0]["redir"] = value!({"timestamp": "1:2", "value": 0});
+    assert!(upload::check_identity(&le, &serde_json::to_vec(&with_redir).unwrap()).is_err());
+    let mut wrong_tpl = lcontent.clone();
+    wrong_tpl["cPages"]["pages"][0]["template"]["value"] = value!("Blank");
+    assert!(upload::check_identity(&le, &serde_json::to_vec(&wrong_tpl).unwrap()).is_err());
+
+    // 4. Conflicts: duplicate title, missing folder, existing evidence path -> zero writes.
+    let writes = cloud.state.lock().unwrap().writes();
+    assert!(
+        upload::create(
+            &client,
+            upload::CreateOptions {
+                title: "Portrait Notes",
+                folder: "",
+                pages: 1,
+                orientation: "portrait",
+                template: "Blank",
+                evidence: &dir.path().join("dup.json"),
+            },
+            &Output::new(Mode::Agent),
+            &mut Vec::new(),
+            &CommitProgress::default(),
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        upload::create(
+            &client,
+            upload::CreateOptions {
+                title: "NoFolder",
+                folder: "99999999-9999-4999-8999-999999999999",
+                pages: 1,
+                orientation: "portrait",
+                template: "Blank",
+                evidence: &dir.path().join("missing-folder.json"),
+            },
+            &Output::new(Mode::Agent),
+            &mut Vec::new(),
+            &CommitProgress::default(),
+        )
+        .await
+        .unwrap_err()
+        .exit_status(),
+        3
+    );
+    let existing_bytes = std::fs::read(&portrait_ev).unwrap();
+    assert!(
+        upload::create(
+            &client,
+            upload::CreateOptions {
+                title: "Unique",
+                folder: "",
+                pages: 1,
+                orientation: "portrait",
+                template: "Blank",
+                evidence: &portrait_ev,
+            },
+            &Output::new(Mode::Agent),
+            &mut Vec::new(),
+            &CommitProgress::default(),
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(std::fs::read(&portrait_ev).unwrap(), existing_bytes);
+    assert_eq!(cloud.state.lock().unwrap().writes(), writes);
+
+    // 5. Commit outcomes: 409 staged (exit 1), 500 commit-unknown (exit 6), corrupt committed (exit 6).
+    for (status, corrupt, expected_state, expected_exit, name) in [
+        (409, false, UpdateState::Staged, 1, "conflict"),
+        (500, false, UpdateState::CommitUnknown, 6, "uncertain"),
+        (200, true, UpdateState::Committed, 6, "corrupt"),
+    ] {
+        let c = Cloud::seeded();
+        {
+            let mut st = c.state.lock().unwrap();
+            st.commit_status = status;
+            st.corrupt_after_commit = corrupt;
+        }
+        let ev_path = dir.path().join(format!("{name}.json"));
+        let progress = CommitProgress::default();
+        let err = upload::create(
+            &c.client(),
+            upload::CreateOptions {
+                title: name,
+                folder: "",
+                pages: 1,
+                orientation: "portrait",
+                template: "Blank",
+                evidence: &ev_path,
+            },
+            &Output::new(Mode::Agent),
+            &mut Vec::new(),
+            &progress,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(progress.get(), expected_state);
+        assert_eq!(err.exit_status(), expected_exit);
+        assert_eq!(
+            upload::read_evidence(&ev_path).unwrap().result.state,
+            expected_state
+        );
+    }
+}
+
+#[tokio::test]
+async fn single_page_push_supports_fresh_pages_conflicts_cas_replace_and_concurrent_edit_rejection()
+{
+    let cloud = Cloud::seeded();
+    let client = cloud.client();
+    let dir = tempdir();
+    let rm_a = dir.path().join("a.rm");
+    let rm_b = dir.path().join("b.rm");
+    std::fs::write(&rm_a, RM).unwrap();
+    std::fs::write(&rm_b, rmscene::HEADER_V6).unwrap();
+
+    // Create a 2-page native notebook to push onto.
+    let ev_path = dir.path().join("nb.json");
+    upload::create(
+        &client,
+        upload::CreateOptions {
+            title: "Art Canvas",
+            folder: FOLDER,
+            pages: 2,
+            orientation: "landscape",
+            template: "Blank",
+            evidence: &ev_path,
+        },
+        &Output::new(Mode::Agent),
+        &mut Vec::new(),
+        &CommitProgress::default(),
+    )
+    .await
+    .unwrap();
+    let nb = upload::read_evidence(&ev_path).unwrap();
+    let nb_id = nb.result.id.clone();
+    let p0 = nb.page_ids[0].clone();
+    let p1 = nb.page_ids[1].clone();
+    let before = cloud.state.lock().unwrap().files(&nb_id);
+
+    // 1. Push onto fresh page 0 by UUID.
+    let progress = CommitProgress::default();
+    let mut out = Vec::new();
+    import::push(
+        &client,
+        import::PushOptions {
+            document: &nb_id,
+            source: &rm_a,
+            page: 0,
+            replace: false,
+        },
+        &Output::new(Mode::Agent),
+        &mut out,
+        &progress,
+    )
+    .await
+    .unwrap();
+    assert_eq!(progress.get(), UpdateState::Verified);
+    let out_text = String::from_utf8(out).unwrap();
+    assert!(out_text.contains("state: verified"));
+    assert!(out_text.contains(&format!("document_id: {nb_id}")));
+    assert!(out_text.contains("page: 0"));
+    assert!(out_text.contains(&format!("page_id: {p0}")));
+    assert!(out_text.contains(&format!("sha256: {}", remarkable_cloud::content_hash(RM))));
+    assert!(!out_text.contains("replaced_sha256:"));
+    let after = cloud.state.lock().unwrap().files(&nb_id);
+    assert_eq!(after[&format!("{nb_id}/{p0}.rm")], RM);
+    assert_eq!(
+        after[&format!("{nb_id}.content")],
+        before[&format!("{nb_id}.content")]
+    );
+    assert_eq!(
+        after[&format!("{nb_id}.pagedata")],
+        before[&format!("{nb_id}.pagedata")]
+    );
+
+    // 2. Push onto fresh page 1 by folder/name path with --replace=true (succeeds on empty page too).
+    let mut out = Vec::new();
+    import::push(
+        &client,
+        import::PushOptions {
+            document: "Folder/Art Canvas",
+            source: &rm_b,
+            page: 1,
+            replace: true,
+        },
+        &Output::new(Mode::Agent),
+        &mut out,
+        &CommitProgress::default(),
+    )
+    .await
+    .unwrap();
+    let out_text = String::from_utf8(out).unwrap();
+    assert!(out_text.contains("state: verified"));
+    assert!(!out_text.contains("replaced_sha256:"));
+    assert_eq!(
+        cloud.state.lock().unwrap().files(&nb_id)[&format!("{nb_id}/{p1}.rm")],
+        rmscene::HEADER_V6
+    );
+
+    // 3. Metadata-only page 1 can be pushed onto without --replace; occupied page 0 conflicts without --replace.
+    let writes = cloud.state.lock().unwrap().writes();
+    assert!(
+        import::push(
+            &client,
+            import::PushOptions {
+                document: &nb_id,
+                source: &rm_b,
+                page: 0,
+                replace: false,
+            },
+            &Output::new(Mode::Agent),
+            &mut Vec::new(),
+            &CommitProgress::default(),
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(cloud.state.lock().unwrap().writes(), writes);
+
+    // Out-of-bounds page exits 3; collection target exits 1; both do zero writes.
+    assert_eq!(
+        import::push(
+            &client,
+            import::PushOptions {
+                document: &nb_id,
+                source: &rm_a,
+                page: 99,
+                replace: false,
+            },
+            &Output::new(Mode::Agent),
+            &mut Vec::new(),
+            &CommitProgress::default(),
+        )
+        .await
+        .unwrap_err()
+        .exit_status(),
+        3
+    );
+    assert!(
+        import::push(
+            &client,
+            import::PushOptions {
+                document: FOLDER,
+                source: &rm_a,
+                page: 0,
+                replace: false,
+            },
+            &Output::new(Mode::Agent),
+            &mut Vec::new(),
+            &CommitProgress::default(),
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(cloud.state.lock().unwrap().writes(), writes);
+
+    // Replacing metadata-only page 1 without --replace succeeds.
+    import::push(
+        &client,
+        import::PushOptions {
+            document: &nb_id,
+            source: &rm_a,
+            page: 1,
+            replace: false,
+        },
+        &Output::new(Mode::Agent),
+        &mut Vec::new(),
+        &CommitProgress::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        cloud.state.lock().unwrap().files(&nb_id)[&format!("{nb_id}/{p1}.rm")],
+        RM
+    );
+
+    // 4. CAS --replace on occupied page 0 reports replaced_sha256 and updates only page 0.
+    let mut out = Vec::new();
+    import::push(
+        &client,
+        import::PushOptions {
+            document: "Art Canvas",
+            source: &rm_b,
+            page: 0,
+            replace: true,
+        },
+        &Output::new(Mode::Agent),
+        &mut out,
+        &CommitProgress::default(),
+    )
+    .await
+    .unwrap();
+    let out_text = String::from_utf8(out).unwrap();
+    assert!(out_text.contains("state: verified"));
+    assert!(out_text.contains(&format!(
+        "replaced_sha256: {}",
+        remarkable_cloud::content_hash(RM)
+    )));
+    assert!(out_text.contains(&format!(
+        "sha256: {}",
+        remarkable_cloud::content_hash(rmscene::HEADER_V6)
+    )));
+    let files = cloud.state.lock().unwrap().files(&nb_id);
+    assert_eq!(files[&format!("{nb_id}/{p0}.rm")], rmscene::HEADER_V6);
+    assert_eq!(files[&format!("{nb_id}/{p1}.rm")], RM);
+
+    // 5. Concurrent cloud modification between preflight and prepare_update is rejected before commit.
+    let concurrent_bytes = RM.to_vec();
+    let mut concurrent_files: Vec<remarkable_cloud::FileUpdate> = files
+        .iter()
+        .map(|(k, v)| remarkable_cloud::FileUpdate {
+            name: k.clone(),
+            data: v.clone(),
+        })
+        .collect();
+    for file in &mut concurrent_files {
+        if file.name == format!("{nb_id}/{p0}.rm") {
+            file.data = concurrent_bytes.clone();
+        }
+    }
+    let commits_before = cloud.state.lock().unwrap().commits();
+    {
+        let mut st = cloud.state.lock().unwrap();
+        let next_read = st.root_reads + 2;
+        st.mutate_on_root_read = Some((next_read, nb_id.clone(), concurrent_files));
+    }
+    let progress = CommitProgress::default();
+    let err = import::push(
+        &client,
+        import::PushOptions {
+            document: &nb_id,
+            source: &rm_b,
+            page: 0,
+            replace: true,
+        },
+        &Output::new(Mode::Agent),
+        &mut Vec::new(),
+        &progress,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(progress.get(), UpdateState::Staged);
+    assert_eq!(err.exit_status(), 1);
+    assert!(err.to_string().contains("changed since preflight"), "{err}");
+    assert_eq!(cloud.state.lock().unwrap().commits(), commits_before);
+    assert_eq!(
+        cloud.state.lock().unwrap().files(&nb_id)[&format!("{nb_id}/{p0}.rm")],
+        RM
+    );
+
+    // 6. Incompatible native page association fails preflight with zero writes.
+    let bad_cloud = Cloud::new();
+    {
+        let mut st = bad_cloud.state.lock().unwrap();
+        st.put_item(
+            DEST,
+            vec![
+                remarkable_cloud::FileUpdate {
+                    name: format!("{DEST}.metadata"),
+                    data: br#"{"type":"DocumentType","visibleName":"Bad","parent":""}"#.to_vec(),
+                },
+                remarkable_cloud::FileUpdate {
+                    name: format!("{DEST}.content"),
+                    data: serde_json::to_vec(&content(&["d0"])).unwrap(),
+                },
+                remarkable_cloud::FileUpdate {
+                    name: "d0.rm".into(),
+                    data: RM.to_vec(),
+                },
+            ],
+        );
+    }
+    assert!(
+        import::push(
+            &bad_cloud.client(),
+            import::PushOptions {
+                document: DEST,
+                source: &rm_b,
+                page: 0,
+                replace: true,
+            },
+            &Output::new(Mode::Agent),
+            &mut Vec::new(),
+            &CommitProgress::default(),
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(bad_cloud.state.lock().unwrap().writes(), 0);
+
+    // 7. Concurrent root generation conflict (409) at commit leaves state staged (exit 1) and preserves cloud bytes.
+    //    500 commit failure and post-commit corruption exit 6 with CommitUnknown / Committed.
+    for (status, corrupt, expected_state, expected_exit) in [
+        (409, false, UpdateState::Staged, 1),
+        (500, false, UpdateState::CommitUnknown, 6),
+        (200, true, UpdateState::Committed, 6),
+    ] {
+        let c = Cloud::seeded();
+        {
+            let mut st = c.state.lock().unwrap();
+            st.commit_status = status;
+            st.corrupt_after_commit = corrupt;
+        }
+        let progress = CommitProgress::default();
+        let err = import::push(
+            &c.client(),
+            import::PushOptions {
+                document: SOURCE,
+                source: &rm_b,
+                page: 0,
+                replace: true,
+            },
+            &Output::new(Mode::Agent),
+            &mut Vec::new(),
+            &progress,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(progress.get(), expected_state);
+        assert_eq!(err.exit_status(), expected_exit);
+        if status == 409 {
+            assert_eq!(
+                c.state.lock().unwrap().files(SOURCE)[&format!("{SOURCE}/p0.rm")],
+                RM
+            );
+        }
+    }
+}
+
+#[test]
+fn subprocess_doc_create_and_push_preserve_offline_validation_modes_and_recovery() {
+    let cloud = Cloud::seeded();
+    let dir = tempdir();
+    let rm_a = dir.path().join("page0.rm");
+    let rm_b = dir.path().join("page0_v2.rm");
+    let bad_rm = dir.path().join("corrupt.rm");
+    std::fs::write(&rm_a, RM).unwrap();
+    std::fs::write(&rm_b, rmscene::HEADER_V6).unwrap();
+    std::fs::write(&bad_rm, b"not-a-v6-rm-file").unwrap();
+
+    // Offline parse errors: usage before single ERR, zero network requests.
+    for args in [
+        vec!["doc", "create", "--evidence", "e.json"],
+        vec![
+            "doc",
+            "create",
+            "--title",
+            "X",
+            "--pages",
+            "0",
+            "--evidence",
+            "e.json",
+        ],
+        vec![
+            "doc",
+            "create",
+            "--title",
+            "X",
+            "--orientation",
+            "diagonal",
+            "--evidence",
+            "e.json",
+        ],
+        vec!["doc", "push", SOURCE, rm_a.to_str().unwrap()],
+        vec!["doc", "push", SOURCE, rm_a.to_str().unwrap(), "--page=-1"],
+    ] {
+        let res = command(&cloud, dir.path(), &args, true);
+        assert_eq!(res.status.code(), Some(1), "{args:?}");
+        let err = String::from_utf8_lossy(&res.stderr);
+        assert!(err.contains("Usage:"), "{err}");
+        assert_eq!(err.matches("ERR:").count(), 1, "{err}");
+        assert_eq!(cloud.state.lock().unwrap().requests.len(), 0);
+    }
+
+    // Offline stroke file validation ahead of credentials/network: missing file exits 3, corrupt exits 1.
+    let missing_rm = command(
+        &cloud,
+        dir.path(),
+        &["doc", "push", SOURCE, "does-not-exist.rm", "--page", "0"],
+        true,
+    );
+    assert_eq!(missing_rm.status.code(), Some(3));
+    assert!(!String::from_utf8_lossy(&missing_rm.stderr).contains("Usage:"));
+    assert_eq!(cloud.state.lock().unwrap().requests.len(), 0);
+
+    let corrupt_rm = command(
+        &cloud,
+        dir.path(),
+        &[
+            "doc",
+            "push",
+            SOURCE,
+            bad_rm.to_str().unwrap(),
+            "--page",
+            "0",
+        ],
+        true,
+    );
+    assert_eq!(corrupt_rm.status.code(), Some(1));
+    assert!(!String::from_utf8_lossy(&corrupt_rm.stderr).contains("Usage:"));
+    assert_eq!(cloud.state.lock().unwrap().requests.len(), 0);
+
+    // End-to-end subprocess: create notebook -> upload-check -> inspect -> push -> cat -> conflict -> --replace -> cat.
+    let ev = dir.path().join("art.json");
+    let created = text(&command(
+        &cloud,
+        dir.path(),
+        &[
+            "doc",
+            "create",
+            "--title",
+            "Art Book",
+            "--pages",
+            "2",
+            "--orientation",
+            "landscape",
+            "--template",
+            "Grid small",
+            "--evidence",
+            ev.to_str().unwrap(),
+        ],
+        true,
+    ));
+    assert!(created.contains("file_type: notebook\n"));
+    assert!(created.contains("orientation: landscape\n"));
+    assert!(created.contains("template: Grid small\n"));
+    assert!(created.contains("state: verified\n"));
+
+    let checked = text(&command(
+        &cloud,
+        dir.path(),
+        &["doc", "upload-check", ev.to_str().unwrap()],
+        true,
+    ));
+    assert!(checked.contains("state: verified\n"));
+    assert!(checked.contains("file_type: notebook\n"));
+
+    let inspected = text(&command(
+        &cloud,
+        dir.path(),
+        &["doc", "inspect", "Art Book", "--pages"],
+        true,
+    ));
+    assert!(inspected.contains("Format: notebook\nPages: 2\n"));
+
+    let pushed = text(&command(
+        &cloud,
+        dir.path(),
+        &[
+            "doc",
+            "push",
+            "Art Book",
+            rm_a.to_str().unwrap(),
+            "--page",
+            "0",
+        ],
+        true,
+    ));
+    assert!(pushed.contains("state: verified\n"));
+    assert!(!pushed.contains("replaced_sha256:"));
+
+    let cat_a = command(
+        &cloud,
+        dir.path(),
+        &["doc", "cat", "Art Book", "--page", "0", "--format", "rm"],
+        true,
+    );
+    assert!(cat_a.status.success());
+    assert_eq!(cat_a.stdout, RM);
+
+    // Conflict without --replace.
+    let conflict = command(
+        &cloud,
+        dir.path(),
+        &[
+            "doc",
+            "push",
+            "Art Book",
+            rm_b.to_str().unwrap(),
+            "--page",
+            "0",
+        ],
+        true,
+    );
+    assert_eq!(conflict.status.code(), Some(1));
+
+    // CAS --replace in human mode.
+    let replaced = text(&command(
+        &cloud,
+        dir.path(),
+        &[
+            "doc",
+            "push",
+            "Art Book",
+            rm_b.to_str().unwrap(),
+            "--page",
+            "0",
+            "--replace",
+        ],
+        false,
+    ));
+    assert!(replaced.contains("verified"));
+    assert!(replaced.contains("replaced_sha256:"));
+
+    let cat_b = command(
+        &cloud,
+        dir.path(),
+        &["doc", "cat", "Art Book", "--page", "0", "--format", "rm"],
+        true,
+    );
+    assert!(cat_b.status.success());
+    assert_eq!(cat_b.stdout, rmscene::HEADER_V6);
+
+    // Uncertain commits exit 6 for both doc create and doc push.
+    cloud.state.lock().unwrap().commit_status = 500;
+    let failed_create = command(
+        &cloud,
+        dir.path(),
+        &[
+            "doc",
+            "create",
+            "--title",
+            "Uncertain NB",
+            "--evidence",
+            dir.path().join("uncertain-nb.json").to_str().unwrap(),
+        ],
+        true,
+    );
+    assert_eq!(failed_create.status.code(), Some(6));
+    assert!(String::from_utf8_lossy(&failed_create.stdout).contains("state: commit-unknown"));
+
+    let failed_push = command(
+        &cloud,
+        dir.path(),
+        &[
+            "doc",
+            "push",
+            "Art Book",
+            rm_a.to_str().unwrap(),
+            "--page",
+            "0",
+            "--replace",
+        ],
+        true,
+    );
+    assert_eq!(failed_push.status.code(), Some(6));
+    assert!(String::from_utf8_lossy(&failed_push.stdout).contains("state: commit-unknown"));
+}

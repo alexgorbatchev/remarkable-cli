@@ -226,6 +226,141 @@ pub async fn import(
     })();
     finish(result.state, error, print)
 }
+pub fn read_stroke(path: &Path) -> Result<Vec<u8>> {
+    let bytes = read_file(path)?;
+    rmscene::parse(&bytes)?;
+    Ok(bytes)
+}
+pub struct PushOptions<'a> {
+    pub document: &'a str,
+    pub source: &'a Path,
+    pub page: usize,
+    pub replace: bool,
+}
+pub async fn push(
+    library: &Library,
+    options: PushOptions<'_>,
+    output: &Output,
+    out: &mut dyn Write,
+    progress: &crate::runtime::CommitProgress,
+) -> Result<()> {
+    let bytes = read_stroke(options.source)?;
+    push_bytes(library, options, bytes, output, out, progress).await
+}
+pub async fn push_bytes(
+    library: &Library,
+    options: PushOptions<'_>,
+    bytes: Vec<u8>,
+    output: &Output,
+    out: &mut dyn Write,
+    progress: &crate::runtime::CommitProgress,
+) -> Result<()> {
+    let item = library
+        .resolve(options.document)
+        .await
+        .context(format!("resolving destination {:?}", options.document))?;
+    if !item.is_document() {
+        return Err(message(format!(
+            "destination {} is not a document",
+            item.id
+        )));
+    }
+    let manifest = library
+        .item_manifest(&item)
+        .await
+        .context("fetching destination manifest")?;
+    let ids = library
+        .content(&item)
+        .await
+        .context("fetching destination page structure")?
+        .import_page_ids()?;
+    let page_id = ids
+        .get(options.page)
+        .ok_or(Error::Page {
+            index: options.page,
+            pages: ids.len(),
+        })?
+        .clone();
+    let basename = format!("{page_id}.rm");
+    let name = format!("{}/{basename}", item.id);
+    for entry in &manifest.entries {
+        if (entry.id == basename || entry.id.ends_with(&format!("/{basename}"))) && entry.id != name
+        {
+            return Err(message(format!(
+                "incompatible native page association {}",
+                entry.id
+            )));
+        }
+    }
+    let replaced_sha256 = if let Some(entry) = manifest.find(&name) {
+        let existing = library
+            .fresh(&entry.hash, &name)
+            .await
+            .context("reading existing native page")?;
+        if options.replace {
+            Some(content_hash(&existing))
+        } else {
+            empty_native(&existing).context(format!("page {} ({page_id})", options.page))?;
+            None
+        }
+    } else {
+        None
+    };
+    let entry = manifest
+        .find(&format!("{}.metadata", item.id))
+        .ok_or_else(|| message("destination metadata is missing"))?;
+    let mut metadata: json::Object =
+        serde_json::from_slice(&library.fresh(&entry.hash, &entry.id).await?)
+            .context("decoding destination metadata")?;
+    metadata.insert(
+        "lastModified".into(),
+        json::raw(&crate::upload::now_millis().to_string())?,
+    );
+    let new_sha256 = content_hash(&bytes);
+    let files = vec![
+        FileUpdate { name, data: bytes },
+        FileUpdate {
+            name: entry.id.clone(),
+            data: json::compact(&metadata)?,
+        },
+    ];
+    let (result, error) = match library
+        .client()
+        .update_document_files_with_progress(&item.id, &item.hash, &files, &mut |result| {
+            progress.set(result.state);
+            Ok(())
+        })
+        .await
+    {
+        Ok(result) => (result, None),
+        Err(failure) => {
+            let mut result = failure.progress;
+            result.state = settled(result.state, &failure.error);
+            let context = format!("push state {}", state(result.state));
+            (result, Some(Error::from(failure.error).context(context)))
+        }
+    };
+    progress.set(result.state);
+    let print = (|| -> Result<()> {
+        let mut pairs = vec![
+            ("state", state(result.state).into()),
+            ("document_id", item.id.clone()),
+            ("page", options.page.to_string()),
+            ("page_id", page_id),
+            ("source", options.source.display().to_string()),
+            ("sha256", new_sha256),
+        ];
+        if let Some(replaced) = replaced_sha256 {
+            pairs.push(("replaced_sha256", replaced));
+        }
+        output.key_values(out, &pairs)?;
+        for name in &result.uploaded {
+            output.key_values(out, &[("uploaded", name.clone())])?;
+        }
+        Ok(())
+    })();
+    finish(result.state, error, print)
+}
 pub fn state(state: UpdateState) -> &'static str {
     match state {
         UpdateState::Staged => "staged",

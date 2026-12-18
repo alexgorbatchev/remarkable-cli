@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 08:51
-last_modified: 2026-11-30 14:00
+last_modified: 2026-12-18 12:12
 status: current
 ---
 
@@ -10,7 +10,7 @@ This reference describes implementation boundaries and source differences for ma
 
 ## Commands and output
 
-The command tree covers authentication/status, document listing/tree/inspection/search/links, byte extraction, PNG rendering, directory synchronization, verified ZIP archives, native stroke imports, PDF creation/recovery checks, mapped settings transfer, local stroke inspection/export, embedded skill/reference printing, root help, and Bash/Zsh/Fish/PowerShell completion.
+The command tree covers authentication/status, document listing/tree/inspection/search/links, byte extraction, PNG rendering, directory synchronization, verified ZIP archives, native stroke imports and single-page pushes, blank native notebook creation, PDF creation/recovery checks, mapped settings transfer, local stroke inspection/export, embedded skill/reference printing, root help, and Bash/Zsh/Fish/PowerShell completion.
 
 Clap owns command parsing, boolean values, strict required options, numeric values, and shell completions. `cli-command-kit` owns human tree and agent help formatting. Application value parsers preserve the source's signed base-zero page-index syntax and file-independent validation. Root-only generated help avoids nested generated commands. Help in agent mode starts with the embedded-skill alert; version output is the Cargo package version and a newline. Numbers and booleans keep the established value syntax (`src/numbers.rs`), and a repeated flag keeps its last value.
 
@@ -27,9 +27,9 @@ Shared output writes escaped agent TSV/key-values/bullet trees and human ASCII t
 
 Archives pin a fresh root, verify manifests and all file hashes/lengths, recheck the root, and hard-link a temporary ZIP into an absent output path. An existing destination is preserved even if created concurrently.
 
-Imports validate all mapping rows and source RM files before writes; initialized destination identities must be unique and blank apart from supported native metadata. They preserve PDF/content and update metadata `lastModified`. Settings transfers validate separate document UUIDs, mappings, raw tags, and eight typed viewport fields; they preserve source and unrelated destination bytes and freshly verify the complete result. Identical settings transfers recheck data without committing.
+Imports validate all mapping rows and source RM files before writes; initialized destination identities must be unique and blank apart from supported native metadata (or matched via `expected_sha256`). Single-page pushes (`doc push`) validate the local `.rm` file offline before credentials/network, resolve `<id-or-name>`, and with `--replace` inspect the current destination page SHA-256 and guard the commit against concurrent document and root edits. Both preserve PDF/content and update metadata `lastModified`. Settings transfers validate separate document UUIDs, mappings, raw tags, and eight typed viewport fields; they preserve source and unrelated destination bytes and freshly verify the complete result. Identical settings transfers recheck data without committing.
 
-Uploads generate independent document/page IDs, validate PDFs, check live title/folder conflicts against fresh metadata, save private durable recovery evidence before staging, generation-check the root, and verify native associations/bytes. Initialized PDF ordering is defined for 1–816 pages; pending uploads retain null native pages. Recovery checks are read-only and retain creation revision fields.
+Uploads and blank native notebook creations (`doc create`) generate independent document/page/author IDs, check live title/folder conflicts against fresh metadata, save private durable recovery evidence before staging, generation-check the root, and verify native associations/bytes. Initialized page ordering is defined for 1–816 pages; notebooks omit `.pdf` and PDF redirections, setting `fileType: "notebook"`, requested orientation, and page templates; pending PDF uploads retain null native pages. Recovery checks (`doc upload-check`) are read-only, support both PDF and notebook evidence, and retain creation revision fields.
 
 Native cloud callbacks update external state before stage/commit/verify boundaries. Command deadlines and SIGINT drop pending HTTP futures while retaining `commit-unknown`/`committed`; runtime reports the last write state and typed exit 6. Failed state-output writes join the interruption error with the same commit precedence. Auth/pairing, reads, rendering, and mutation commands retain the source's individual total timeout values.
 

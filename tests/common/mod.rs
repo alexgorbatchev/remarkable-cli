@@ -39,6 +39,7 @@ pub struct State {
     pub corrupt_after_commit: bool,
     pub guard_change: bool,
     pub root_reads: usize,
+    pub mutate_on_root_read: Option<(usize, String, Vec<FileUpdate>)>,
 }
 impl State {
     pub fn document(&mut self, id: &str, name: &str, parent: &str, content: Value, ink: bool) {
@@ -153,6 +154,7 @@ impl Cloud {
             corrupt_after_commit: false,
             guard_change: false,
             root_reads: 0,
+            mutate_on_root_read: None,
         }));
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -262,6 +264,13 @@ async fn answer(
                 )
             } else {
                 state.root_reads += 1;
+                if let Some((at, _, _)) = &state.mutate_on_root_read
+                    && *at == state.root_reads
+                    && let Some((_, id, files)) = state.mutate_on_root_read.take()
+                {
+                    state.put_item(&id, files);
+                    state.root.generation += 1;
+                }
                 if state.guard_change && state.root_reads > 2 {
                     state.root.generation += 1;
                 }

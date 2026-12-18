@@ -181,6 +181,46 @@ pub fn raw_command() -> Command {
                 ).required(true)),
         )
         .subcommand(
+            Command::new("push")
+                .about("Push a local v6 .rm stroke file onto an initialized page of a document")
+                .arg(id())
+                .arg(positional("file.rm", v::nonempty))
+                .arg(
+                    Arg::new("page")
+                        .long("page")
+                        .allow_hyphen_values(true)
+                        .required(true)
+                        .value_parser(validated(v::index))
+                        .help("Required destination page index (0-based)"),
+                )
+                .arg(boolean(
+                    "replace",
+                    "Replace existing strokes on the destination page using compare-and-swap",
+                )),
+        )
+        .subcommand(
+            Command::new("create")
+                .about("Create a blank native notebook in reMarkable Cloud")
+                .arg(checked("title", v::title, "Required display title; existing titles in the destination folder are rejected").required(true))
+                .arg(
+                    text("folder", "", "Destination folder UUID (default: root)")
+                        .value_parser(validated(v::folder)),
+                )
+                .arg(
+                    text("pages", "1", "Number of initialized blank pages (1-816)")
+                        .value_parser(validated(v::page_count)),
+                )
+                .arg(
+                    text("orientation", "portrait", "Page orientation (portrait, landscape)")
+                        .value_parser(validated(v::orientation)),
+                )
+                .arg(
+                    text("template", "Blank", "Page template name")
+                        .value_parser(validated(v::template)),
+                )
+                .arg(checked("evidence", v::evidence, "Required new JSON recovery path; its parent directory must exist").required(true)),
+        )
+        .subcommand(
             Command::new("upload")
                 .about("Upload a local PDF as a separate cloud document")
                 .arg(positional("pdf", v::nonempty))
@@ -197,7 +237,7 @@ pub fn raw_command() -> Command {
         )
         .subcommand(
             Command::new("upload-check")
-                .about("Freshly check an upload's saved identity and bytes without retrying")
+                .about("Freshly check a creation or upload's saved identity and bytes without retrying")
                 .arg(positional("evidence", v::nonempty)),
         )
         .subcommand(

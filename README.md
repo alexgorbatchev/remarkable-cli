@@ -4,7 +4,7 @@
 
 - **Find documents:** List folders, inspect native page IDs, search PDF text, and examine hyperlinks.
 - **Export pages:** Download original PDF/RM bytes, render SVG/PNG previews, or save a verified native ZIP snapshot.
-- **Transfer content:** Create PDFs with recovery evidence, import native strokes into initialized pages, and transfer mapped tags and viewport settings.
+- **Transfer content:** Create blank native notebooks or PDFs with recovery evidence, push single-page strokes or batch-import native strokes into initialized pages, and transfer mapped tags and viewport settings.
 - **Work offline:** Inspect/export local v6 `.rm` files and read embedded command references without cloud credentials.
 - **Automate:** Use `AGENT=1` for escaped TSV, key-value lines, and explicit write states.
 
@@ -151,6 +151,24 @@ Each command's complete positional arguments, flag types/defaults, outputs, and 
 | Flag | Short | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `--mapping <path>` | — | `""` | Required JSON source-file/page mapping. |
+
+`remarkable doc push`
+
+| Flag | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--page <index>` | — | — | Required 0-based destination page index. |
+| `--replace` | — | `false` | Replace existing page strokes via generation-checked compare-and-swap. |
+
+`remarkable doc create`
+
+| Flag | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--title <text>` | — | `""` | Required nonblank display name. |
+| `--folder <uuid>` | — | `""` | Destination collection; empty selects root. |
+| `--pages <integer>` | — | `1` | Initialized blank page count (1–816). |
+| `--orientation <mode>` | — | `portrait` | Choose `portrait` or `landscape`. |
+| `--template <name>` | — | `Blank` | Nonblank page template name. |
+| `--evidence <path>` | — | `""` | Required new recovery JSON path. |
 
 `remarkable doc upload`
 

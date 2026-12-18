@@ -188,7 +188,10 @@ fn timeout(m: &ArgMatches) -> u64 {
         Some(("doc", doc)) => match doc.subcommand_name() {
             Some("list" | "inspect") => 25,
             Some("render") => 45,
-            Some("sync" | "archive" | "import" | "upload" | "upload-check" | "settings") => 300,
+            Some(
+                "sync" | "archive" | "import" | "push" | "create" | "upload" | "upload-check"
+                | "settings",
+            ) => 300,
             _ => 30,
         },
         _ => 30,
@@ -338,6 +341,11 @@ pub async fn dispatch(
             } else {
                 None
             };
+            let push_bytes = if verb == "push" {
+                Some(import::read_stroke(Path::new(s(args, "file.rm")))?)
+            } else {
+                None
+            };
             let settings_args = if verb == "settings" {
                 Some(
                     args.subcommand()
@@ -443,6 +451,39 @@ pub async fn dispatch(
                         &client,
                         s(args, "destination-uuid"),
                         mapping.as_deref().unwrap_or(&[]),
+                        output,
+                        out,
+                        progress,
+                    )
+                    .await
+                }
+                "push" => {
+                    import::push_bytes(
+                        &client,
+                        import::PushOptions {
+                            document: query,
+                            source: Path::new(s(args, "file.rm")),
+                            page: page(args),
+                            replace: b(args, "replace"),
+                        },
+                        push_bytes.unwrap_or_default(),
+                        output,
+                        out,
+                        progress,
+                    )
+                    .await
+                }
+                "create" => {
+                    upload::create(
+                        &client,
+                        upload::CreateOptions {
+                            title: s(args, "title"),
+                            folder: s(args, "folder"),
+                            pages: *args.get_one::<usize>("pages").unwrap_or(&1),
+                            orientation: s(args, "orientation"),
+                            template: s(args, "template"),
+                            evidence: Path::new(s(args, "evidence")),
+                        },
                         output,
                         out,
                         progress,
