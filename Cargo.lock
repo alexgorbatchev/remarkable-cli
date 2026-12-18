@@ -1728,7 +1728,7 @@ dependencies = [
 [[package]]
 name = "remarkable-ink"
 version = "0.1.0"
-source = "git+https://github.com/alexgorbatchev/remarkable-ink-rust.git?rev=b98101b7a8253daaf429147acd6f5543634c0deb#b98101b7a8253daaf429147acd6f5543634c0deb"
+source = "git+https://github.com/alexgorbatchev/remarkable-ink-rust.git?rev=f14f29d358cdf4461e172428eee5734b306ac43f#f14f29d358cdf4461e172428eee5734b306ac43f"
 dependencies = [
  "image",
  "rmscene 0.1.0 (git+https://github.com/alexgorbatchev/rmscene-rust.git?rev=1249aeb2354c575763bf311f1ddc9d0e862d0dee)",
