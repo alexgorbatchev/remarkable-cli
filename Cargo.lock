@@ -1728,7 +1728,7 @@ dependencies = [
 [[package]]
 name = "remarkable-ink"
 version = "0.1.0"
-source = "git+https://github.com/alexgorbatchev/remarkable-ink-rust.git?rev=f14f29d358cdf4461e172428eee5734b306ac43f#f14f29d358cdf4461e172428eee5734b306ac43f"
+source = "git+https://github.com/alexgorbatchev/remarkable-ink-rust.git?rev=40367235b509f92c3bc1a3de131a18e7605dce6d#40367235b509f92c3bc1a3de131a18e7605dce6d"
 dependencies = [
  "image",
  "rmscene 0.1.0 (git+https://github.com/alexgorbatchev/rmscene-rust.git?rev=1249aeb2354c575763bf311f1ddc9d0e862d0dee)",
@@ -1740,7 +1740,7 @@ dependencies = [
 [[package]]
 name = "remarkable-render"
 version = "0.1.0"
-source = "git+https://github.com/alexgorbatchev/remarkable-render-rust.git?rev=79cdfd487a733de5e546ba877e6cea415e98eacb#79cdfd487a733de5e546ba877e6cea415e98eacb"
+source = "git+https://github.com/alexgorbatchev/remarkable-render-rust.git?rev=8894b84120518da888094c5dc9fbbddd999d97f5#8894b84120518da888094c5dc9fbbddd999d97f5"
 dependencies = [
  "image",
  "pdfium-bundled",

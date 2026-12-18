@@ -14,8 +14,8 @@ clap = { version = "4.6.7", features = ["string"] }
 clap_complete = "4.6"
 cli-command-kit = { git = "https://github.com/alexgorbatchev/cli-command-kit-rust.git", rev = "8f4941c04d0b34f94c000dad61c11c307380ea93" }
 remarkable-cloud = { git = "https://github.com/alexgorbatchev/remarkable-cloud-rust.git", rev = "c3087d0324323e35dded5a0cce9f82ea11ab9090" }
-remarkable-render = { git = "https://github.com/alexgorbatchev/remarkable-render-rust.git", rev = "79cdfd487a733de5e546ba877e6cea415e98eacb" }
-remarkable-ink = { git = "https://github.com/alexgorbatchev/remarkable-ink-rust.git", rev = "f14f29d358cdf4461e172428eee5734b306ac43f", features = ["raster"] }
+remarkable-render = { git = "https://github.com/alexgorbatchev/remarkable-render-rust.git", rev = "8894b84120518da888094c5dc9fbbddd999d97f5" }
+remarkable-ink = { git = "https://github.com/alexgorbatchev/remarkable-ink-rust.git", rev = "40367235b509f92c3bc1a3de131a18e7605dce6d", features = ["raster"] }
 rmscene = { git = "https://github.com/alexgorbatchev/rmscene-rust.git", rev = "b242edd3bd998d3e09896f9e0afe8fcc0cb38677" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
