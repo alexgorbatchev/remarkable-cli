@@ -114,26 +114,38 @@ pub fn value(fields: &Object, key: &str) -> Result<Value> {
         .map_or(Ok(Value::Null), |v| Ok(serde_json::from_str(v.get())?))
 }
 pub fn same(a: &RawValue, b: &RawValue) -> bool {
-    let (Ok(a), Ok(b)) = (
-        serde_json::from_str::<Value>(a.get()),
-        serde_json::from_str::<Value>(b.get()),
-    ) else {
-        return false;
-    };
-    same_value(&a, &b)
-}
-pub fn same_value(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Number(a), Value::Number(b)) => decimal(&a.to_string()) == decimal(&b.to_string()),
-        (Value::Array(a), Value::Array(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_value(a, b))
+    let (a, b) = (a.get().trim(), b.get().trim());
+    match (a.as_bytes().first(), b.as_bytes().first()) {
+        (Some(b'{'), Some(b'{')) => {
+            let (Ok(a), Ok(b)) = (
+                serde_json::from_str::<Object>(a),
+                serde_json::from_str::<Object>(b),
+            ) else {
+                return false;
+            };
+            a.len() == b.len() && a.iter().all(|(k, a)| b.get(k).is_some_and(|b| same(a, b)))
         }
-        (Value::Object(a), Value::Object(b)) => {
-            a.len() == b.len()
-                && a.iter()
-                    .all(|(k, a)| b.get(k).is_some_and(|b| same_value(a, b)))
+        (Some(b'['), Some(b'[')) => {
+            let (Ok(a), Ok(b)) = (
+                serde_json::from_str::<Vec<Box<RawValue>>>(a),
+                serde_json::from_str::<Vec<Box<RawValue>>>(b),
+            ) else {
+                return false;
+            };
+            a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| same(a, b))
         }
-        _ => a == b,
+        (Some(b'"'), Some(b'"')) => {
+            let (Ok(a), Ok(b)) = (
+                serde_json::from_str::<String>(a),
+                serde_json::from_str::<String>(b),
+            ) else {
+                return false;
+            };
+            a == b
+        }
+        (Some(b'-' | b'0'..=b'9'), Some(b'-' | b'0'..=b'9')) => decimal(a) == decimal(b),
+        (Some(b't' | b'f' | b'n'), Some(b't' | b'f' | b'n')) => a == b,
+        _ => false,
     }
 }
 fn decimal(text: &str) -> (String, num_bigint::BigInt) {

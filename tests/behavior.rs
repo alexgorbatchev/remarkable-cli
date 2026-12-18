@@ -2262,3 +2262,644 @@ fn subprocess_doc_create_and_push_preserve_offline_validation_modes_and_recovery
     assert_eq!(failed_push.status.code(), Some(6));
     assert!(String::from_utf8_lossy(&failed_push.stdout).contains("state: commit-unknown"));
 }
+
+fn offline_command(dir: &Path, args: &[&str], agent: bool) -> std::process::Output {
+    let missing_config = dir.join("no-credentials");
+    let missing_pdfium = dir.join("no-pdfium.so");
+    Command::new(env!("CARGO_BIN_EXE_remarkable"))
+        .args(["--config", missing_config.to_str().unwrap(), "--no-cache"])
+        .args(args)
+        .env("AGENT", if agent { "1" } else { "0" })
+        .env("HOME", dir)
+        .env("XDG_CONFIG_HOME", dir)
+        .env("XDG_CACHE_HOME", dir)
+        .env("PDFIUM_LIB_PATH", missing_pdfium)
+        .output()
+        .unwrap()
+}
+
+fn png_dims(bytes: &[u8]) -> (u32, u32) {
+    assert!(bytes.len() >= 24, "PNG too short");
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(&bytes[12..16], b"IHDR");
+    (
+        u32::from_be_bytes(bytes[16..20].try_into().unwrap()),
+        u32::from_be_bytes(bytes[20..24].try_into().unwrap()),
+    )
+}
+
+fn kv(output: &str, key: &str) -> String {
+    output
+        .lines()
+        .find_map(|line| {
+            let (k, v) = line.split_once(':')?;
+            (k.trim() == key).then(|| v.trim().to_string())
+        })
+        .unwrap_or_else(|| panic!("missing key {key:?} in:\n{output}"))
+}
+
+#[test]
+fn subprocess_stroke_compile_and_layer_patch_work_offline_in_both_modes() {
+    let dir = tempdir();
+    let scene_path = dir.path().join("scene.json");
+    let scene_json = value!({
+        "profile": "paper-pro",
+        "orientation": "portrait",
+        "coordinate_space": "native",
+        "brushes": {
+            "ink": { "tool": "fineliner", "tier": "medium", "color": { "named": "black" } },
+            "accent": { "tool": "fineliner", "tier": "thick", "color": { "named": "blue" } }
+        },
+        "layers": [
+            {
+                "name": "Base",
+                "elements": [
+                    { "type": "rect", "x": -300.0, "y": 200.0, "width": 600.0, "height": 400.0, "brush": "ink" }
+                ]
+            },
+            {
+                "name": "Detail",
+                "elements": [
+                    { "type": "circle", "center": [0.0, 400.0], "radius": 120.0, "brush": "accent" }
+                ]
+            }
+        ]
+    });
+    std::fs::write(&scene_path, serde_json::to_vec_pretty(&scene_json).unwrap()).unwrap();
+
+    for agent in [true, false] {
+        let out_rm = dir.path().join(format!("nested-{agent}/compiled.rm"));
+        let out = text(&offline_command(
+            dir.path(),
+            &[
+                "stroke",
+                "compile",
+                scene_path.to_str().unwrap(),
+                "-o",
+                out_rm.to_str().unwrap(),
+            ],
+            agent,
+        ));
+        assert_eq!(kv(&out, "output"), out_rm.display().to_string());
+        assert_eq!(kv(&out, "layers"), "2");
+        assert!(kv(&out, "strokes").parse::<usize>().unwrap() >= 2);
+        assert!(kv(&out, "points").parse::<usize>().unwrap() > 10);
+        let bytes = std::fs::read(&out_rm).unwrap();
+        assert_eq!(kv(&out, "bytes"), bytes.len().to_string());
+        assert_eq!(kv(&out, "within_budget"), "true");
+        assert!(rmscene::parse(&bytes).is_ok());
+    }
+
+    // Patch only Detail layer; verify Base layer stays intact while Detail updates.
+    let base_rm = dir.path().join("nested-true/compiled.rm");
+    let before_layers =
+        remarkable_ink::extract_layers_from_rm(&std::fs::read(&base_rm).unwrap()).unwrap();
+    assert_eq!(before_layers.len(), 2);
+    assert_eq!(before_layers[0].name, "Base");
+    assert_eq!(before_layers[1].name, "Detail");
+
+    let patch_scene_path = dir.path().join("patch-scene.json");
+    let patch_scene_json = value!({
+        "profile": "paper-pro",
+        "orientation": "portrait",
+        "coordinate_space": "native",
+        "brushes": {
+            "red": { "tool": "fineliner", "tier": "thin", "color": { "named": "red" } }
+        },
+        "budget": {
+            "max_strokes": 50,
+            "max_points": 5000,
+            "max_bytes": 100000
+        },
+        "layers": [
+            {
+                "name": "Detail",
+                "elements": [
+                    { "type": "polyline", "points": [[-200.0, 250.0], [200.0, 550.0]], "brush": "red" },
+                    { "type": "polyline", "points": [[200.0, 250.0], [-200.0, 550.0]], "brush": "red" }
+                ]
+            }
+        ]
+    });
+    std::fs::write(
+        &patch_scene_path,
+        serde_json::to_vec_pretty(&patch_scene_json).unwrap(),
+    )
+    .unwrap();
+
+    let patched_rm = dir.path().join("patched.rm");
+    let patch_out = text(&offline_command(
+        dir.path(),
+        &[
+            "stroke",
+            "compile",
+            patch_scene_path.to_str().unwrap(),
+            "-o",
+            patched_rm.to_str().unwrap(),
+            "--layer",
+            "Detail",
+            "--patch",
+            base_rm.to_str().unwrap(),
+        ],
+        true,
+    ));
+    assert_eq!(kv(&patch_out, "output"), patched_rm.display().to_string());
+    assert_eq!(kv(&patch_out, "layer"), "Detail");
+    assert_eq!(kv(&patch_out, "layers"), "2");
+    assert_eq!(kv(&patch_out, "within_budget"), "true");
+    let after_layers =
+        remarkable_ink::extract_layers_from_rm(&std::fs::read(&patched_rm).unwrap()).unwrap();
+    assert_eq!(after_layers.len(), 2);
+    assert_eq!(after_layers[0], before_layers[0]);
+    assert_eq!(after_layers[1].name, "Detail");
+    assert_eq!(after_layers[1].strokes.len(), 2);
+    assert_ne!(after_layers[1], before_layers[1]);
+
+    // Tight budget on patch reports within_budget: false when total scene exceeds caps.
+    let tight_scene_path = dir.path().join("tight-scene.json");
+    let tight_scene_json = value!({
+        "profile": "paper-pro",
+        "orientation": "portrait",
+        "brushes": {
+            "red": { "tool": "fineliner", "tier": "thin", "color": { "named": "red" } }
+        },
+        "budget": {
+            "max_strokes": 1,
+            "max_points": 2,
+            "max_bytes": 10
+        },
+        "layers": [
+            {
+                "name": "Detail",
+                "elements": [
+                    { "type": "polyline", "points": [[-100.0, 250.0], [100.0, 550.0]], "brush": "red" }
+                ]
+            }
+        ]
+    });
+    std::fs::write(
+        &tight_scene_path,
+        serde_json::to_vec_pretty(&tight_scene_json).unwrap(),
+    )
+    .unwrap();
+    let tight_rm = dir.path().join("tight.rm");
+    let tight_out = text(&offline_command(
+        dir.path(),
+        &[
+            "stroke",
+            "compile",
+            tight_scene_path.to_str().unwrap(),
+            "-o",
+            tight_rm.to_str().unwrap(),
+            "--layer",
+            "Detail",
+            "--patch",
+            base_rm.to_str().unwrap(),
+        ],
+        true,
+    ));
+    assert_eq!(kv(&tight_out, "within_budget"), "false");
+
+    // Invocation errors show Usage first; runtime errors omit Usage.
+    for args in [
+        vec![
+            "stroke",
+            "compile",
+            scene_path.to_str().unwrap(),
+            "-o",
+            "x.rm",
+            "--layer",
+            "Detail",
+        ],
+        vec![
+            "stroke",
+            "compile",
+            scene_path.to_str().unwrap(),
+            "-o",
+            "x.rm",
+            "--patch",
+            base_rm.to_str().unwrap(),
+        ],
+    ] {
+        let failed = offline_command(dir.path(), &args, true);
+        assert_eq!(failed.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&failed.stderr);
+        assert!(stderr.contains("Usage:"), "{stderr}");
+        assert_eq!(stderr.matches("ERR:").count(), 1, "{stderr}");
+    }
+
+    let missing_scene = offline_command(
+        dir.path(),
+        &["stroke", "compile", "missing-scene.json", "-o", "out.rm"],
+        true,
+    );
+    assert_eq!(missing_scene.status.code(), Some(3));
+    assert!(!String::from_utf8_lossy(&missing_scene.stderr).contains("Usage:"));
+
+    let missing_patch = offline_command(
+        dir.path(),
+        &[
+            "stroke",
+            "compile",
+            scene_path.to_str().unwrap(),
+            "-o",
+            "out.rm",
+            "--layer",
+            "Detail",
+            "--patch",
+            "missing-base.rm",
+        ],
+        true,
+    );
+    assert_eq!(missing_patch.status.code(), Some(3));
+
+    let unknown_layer = offline_command(
+        dir.path(),
+        &[
+            "stroke",
+            "compile",
+            scene_path.to_str().unwrap(),
+            "-o",
+            "out.rm",
+            "--layer",
+            "Missing",
+            "--patch",
+            base_rm.to_str().unwrap(),
+        ],
+        true,
+    );
+    assert_eq!(unknown_layer.status.code(), Some(1));
+    assert!(!String::from_utf8_lossy(&unknown_layer.stderr).contains("Usage:"));
+
+    let bad_utf8 = dir.path().join("bad-utf8.json");
+    std::fs::write(&bad_utf8, [0xff, 0xfe]).unwrap();
+    let bad_utf8_res = offline_command(
+        dir.path(),
+        &[
+            "stroke",
+            "compile",
+            bad_utf8.to_str().unwrap(),
+            "-o",
+            "out.rm",
+        ],
+        true,
+    );
+    assert_eq!(bad_utf8_res.status.code(), Some(1));
+}
+
+#[test]
+fn subprocess_stroke_render_swatch_and_trace_work_offline_in_both_modes() {
+    let dir = tempdir();
+
+    // Build a multi-layer .rm scene for render and trace tests.
+    let scene_path = dir.path().join("art.json");
+    let scene_json = value!({
+        "profile": "paper-pro",
+        "orientation": "portrait",
+        "brushes": {
+            "ink": { "tool": "fineliner", "tier": "thick", "color": { "named": "black" } },
+            "wash": { "tool": "shader", "tier": "thick", "color": { "rgba": { "r": 40, "g": 120, "b": 210, "a": 120 } } }
+        },
+        "layers": [
+            {
+                "name": "Base",
+                "elements": [
+                    { "type": "rect", "x": -350.0, "y": 250.0, "width": 700.0, "height": 500.0, "brush": "ink" }
+                ]
+            },
+            {
+                "name": "Accent",
+                "elements": [
+                    { "type": "circle", "center": [0.0, 500.0], "radius": 180.0, "brush": "wash" }
+                ]
+            }
+        ]
+    });
+    std::fs::write(&scene_path, serde_json::to_vec(&scene_json).unwrap()).unwrap();
+    let art_rm = dir.path().join("art.rm");
+    text(&offline_command(
+        dir.path(),
+        &[
+            "stroke",
+            "compile",
+            scene_path.to_str().unwrap(),
+            "-o",
+            art_rm.to_str().unwrap(),
+        ],
+        true,
+    ));
+
+    // stroke render defaults (remarkable2 portrait native 1404x1872) in both agent and human modes.
+    for agent in [true, false] {
+        let png_path = dir.path().join(format!("default-{agent}.png"));
+        let out = text(&offline_command(
+            dir.path(),
+            &[
+                "stroke",
+                "render",
+                art_rm.to_str().unwrap(),
+                "-o",
+                png_path.to_str().unwrap(),
+            ],
+            agent,
+        ));
+        assert!(out.contains(if agent { "OK:" } else { "[OK]" }), "{out}");
+        assert_eq!(kv(&out, "output"), png_path.display().to_string());
+        assert_eq!(kv(&out, "width"), "1404");
+        assert_eq!(kv(&out, "height"), "1872");
+        let bytes = std::fs::read(&png_path).unwrap();
+        assert_eq!(kv(&out, "bytes"), bytes.len().to_string());
+        assert_eq!(png_dims(&bytes), (1404, 1872));
+    }
+
+    // stroke render with overlays, profile, orientation, DPI, background, repeatable layers, and crop.
+    let overlay_png = dir.path().join("overlay.png");
+    let overlay_out = text(&offline_command(
+        dir.path(),
+        &[
+            "stroke",
+            "render",
+            art_rm.to_str().unwrap(),
+            "-o",
+            overlay_png.to_str().unwrap(),
+            "--profile",
+            "paper-pro",
+            "--orientation",
+            "landscape",
+            "--dpi",
+            "72",
+            "--background",
+            "transparent",
+            "--grid",
+            "--margins",
+        ],
+        true,
+    ));
+    let (ow, oh) = png_dims(&std::fs::read(&overlay_png).unwrap());
+    assert!(
+        ow > oh,
+        "landscape render must be wider than tall: {ow}x{oh}"
+    );
+    assert_eq!(kv(&overlay_out, "width"), ow.to_string());
+
+    let one_layer_png = dir.path().join("base-only.png");
+    text(&offline_command(
+        dir.path(),
+        &[
+            "stroke",
+            "render",
+            art_rm.to_str().unwrap(),
+            "-o",
+            one_layer_png.to_str().unwrap(),
+            "--dpi",
+            "72",
+            "--background",
+            "white",
+            "--layer",
+            "Base",
+        ],
+        true,
+    ));
+    let two_layer_png = dir.path().join("both-layers.png");
+    text(&offline_command(
+        dir.path(),
+        &[
+            "stroke",
+            "render",
+            art_rm.to_str().unwrap(),
+            "-o",
+            two_layer_png.to_str().unwrap(),
+            "--dpi",
+            "72",
+            "--background",
+            "white",
+            "--layer",
+            "Base",
+            "--layer",
+            "Accent",
+        ],
+        true,
+    ));
+    assert_ne!(
+        std::fs::read(&one_layer_png).unwrap(),
+        std::fs::read(&two_layer_png).unwrap()
+    );
+
+    let crop_png = dir.path().join("crop.png");
+    text(&offline_command(
+        dir.path(),
+        &[
+            "stroke",
+            "render",
+            art_rm.to_str().unwrap(),
+            "-o",
+            crop_png.to_str().unwrap(),
+            "--profile",
+            "paper-pro-move",
+            "--dpi",
+            "132",
+            "--crop",
+            "-200,100,400,200",
+        ],
+        true,
+    ));
+    let (cw, ch) = png_dims(&std::fs::read(&crop_png).unwrap());
+    assert_eq!(cw, 200);
+    assert_eq!(ch, 100);
+
+    // stroke render error paths.
+    let bad_crop = offline_command(
+        dir.path(),
+        &[
+            "stroke",
+            "render",
+            art_rm.to_str().unwrap(),
+            "-o",
+            "bad.png",
+            "--crop",
+            "0,0,0,10",
+        ],
+        true,
+    );
+    assert_eq!(bad_crop.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&bad_crop.stderr).contains("Usage:"));
+
+    let missing_rm = offline_command(
+        dir.path(),
+        &["stroke", "render", "missing.rm", "-o", "bad.png"],
+        true,
+    );
+    assert_eq!(missing_rm.status.code(), Some(3));
+    assert!(!String::from_utf8_lossy(&missing_rm.stderr).contains("Usage:"));
+
+    let corrupt_rm = dir.path().join("corrupt.rm");
+    std::fs::write(&corrupt_rm, b"not-a-valid-rm-file").unwrap();
+    let corrupt_res = offline_command(
+        dir.path(),
+        &[
+            "stroke",
+            "render",
+            corrupt_rm.to_str().unwrap(),
+            "-o",
+            "bad.png",
+        ],
+        true,
+    );
+    assert_eq!(corrupt_res.status.code(), Some(1));
+    assert!(!String::from_utf8_lossy(&corrupt_res.stderr).contains("Usage:"));
+
+    // stroke swatch across all profiles and both orientations.
+    for (profile, orientation, agent) in [
+        ("remarkable2", "portrait", true),
+        ("paper-pro", "landscape", false),
+        ("paper-pro-move", "portrait", true),
+    ] {
+        let swatch_rm = dir
+            .path()
+            .join(format!("swatch-{profile}-{orientation}.rm"));
+        let out = text(&offline_command(
+            dir.path(),
+            &[
+                "stroke",
+                "swatch",
+                "-o",
+                swatch_rm.to_str().unwrap(),
+                "--profile",
+                profile,
+                "--orientation",
+                orientation,
+            ],
+            agent,
+        ));
+        assert_eq!(kv(&out, "output"), swatch_rm.display().to_string());
+        assert_eq!(kv(&out, "profile"), profile);
+        assert_eq!(kv(&out, "orientation"), orientation);
+        assert!(kv(&out, "layers").parse::<usize>().unwrap() >= 5);
+        assert!(!kv(&out, "layer_names").is_empty());
+        assert!(kv(&out, "strokes").parse::<usize>().unwrap() > 10);
+        assert!(kv(&out, "points").parse::<usize>().unwrap() > 50);
+        let bytes = std::fs::read(&swatch_rm).unwrap();
+        assert_eq!(kv(&out, "bytes"), bytes.len().to_string());
+        assert!(rmscene::parse(&bytes).is_ok());
+    }
+    let missing_profile = offline_command(dir.path(), &["stroke", "swatch", "-o", "s.rm"], true);
+    assert_eq!(missing_profile.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&missing_profile.stderr).contains("Usage:"));
+
+    // stroke trace using our rendered PNG across presets, profiles, fit modes, budgets, and seed determinism.
+    let source_png = dir.path().join("trace-input.png");
+    text(&offline_command(
+        dir.path(),
+        &[
+            "stroke",
+            "render",
+            art_rm.to_str().unwrap(),
+            "-o",
+            source_png.to_str().unwrap(),
+            "--profile",
+            "paper-pro",
+            "--dpi",
+            "36",
+            "--background",
+            "white",
+        ],
+        true,
+    ));
+
+    for (preset, profile, orientation, fit, agent) in [
+        ("line-art", "remarkable2", "portrait", "contain", true),
+        ("pencil-sketch", "paper-pro", "landscape", "cover", false),
+        ("painterly", "paper-pro", "portrait", "contain", true),
+        ("color-wash", "paper-pro-move", "portrait", "contain", true),
+    ] {
+        let traced_rm = dir.path().join(format!("trace-{preset}.rm"));
+        let out = text(&offline_command(
+            dir.path(),
+            &[
+                "stroke",
+                "trace",
+                source_png.to_str().unwrap(),
+                "-o",
+                traced_rm.to_str().unwrap(),
+                "--preset",
+                preset,
+                "--profile",
+                profile,
+                "--orientation",
+                orientation,
+                "--fit",
+                fit,
+                "--max-strokes",
+                "25",
+                "--max-points",
+                "600",
+                "--seed",
+                "42",
+            ],
+            agent,
+        ));
+        assert_eq!(kv(&out, "output"), traced_rm.display().to_string());
+        assert_eq!(kv(&out, "preset"), preset);
+        assert_eq!(kv(&out, "profile"), profile);
+        assert_eq!(kv(&out, "orientation"), orientation);
+        assert!(kv(&out, "layers").parse::<usize>().unwrap() >= 1);
+        assert!(kv(&out, "strokes").parse::<usize>().unwrap() <= 25);
+        assert!(kv(&out, "points").parse::<usize>().unwrap() <= 600);
+        assert_eq!(kv(&out, "within_budget"), "true");
+        let bytes = std::fs::read(&traced_rm).unwrap();
+        assert_eq!(kv(&out, "bytes"), bytes.len().to_string());
+        assert!(rmscene::parse(&bytes).is_ok());
+    }
+
+    // Same seed produces byte-identical traced output.
+    let seed_a = dir.path().join("seed-a.rm");
+    let seed_b = dir.path().join("seed-b.rm");
+    for out_path in [&seed_a, &seed_b] {
+        text(&offline_command(
+            dir.path(),
+            &[
+                "stroke",
+                "trace",
+                source_png.to_str().unwrap(),
+                "-o",
+                out_path.to_str().unwrap(),
+                "--preset",
+                "line-art",
+                "--max-strokes",
+                "20",
+                "--seed",
+                "1337",
+            ],
+            true,
+        ));
+    }
+    assert_eq!(
+        std::fs::read(&seed_a).unwrap(),
+        std::fs::read(&seed_b).unwrap()
+    );
+
+    // stroke trace error paths.
+    let missing_img = offline_command(
+        dir.path(),
+        &["stroke", "trace", "missing-image.png", "-o", "out.rm"],
+        true,
+    );
+    assert_eq!(missing_img.status.code(), Some(3));
+    assert!(!String::from_utf8_lossy(&missing_img.stderr).contains("Usage:"));
+
+    let corrupt_img = dir.path().join("corrupt.png");
+    std::fs::write(&corrupt_img, b"not-a-png").unwrap();
+    let corrupt_img_res = offline_command(
+        dir.path(),
+        &[
+            "stroke",
+            "trace",
+            corrupt_img.to_str().unwrap(),
+            "-o",
+            "out.rm",
+        ],
+        true,
+    );
+    assert_eq!(corrupt_img_res.status.code(), Some(1));
+    assert!(!String::from_utf8_lossy(&corrupt_img_res.stderr).contains("Usage:"));
+}

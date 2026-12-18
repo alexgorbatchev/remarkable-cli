@@ -1,4 +1,4 @@
-use crate::{numbers, validation as v};
+use crate::{numbers, stroke, validation as v};
 use clap::{
     Arg, ArgAction, Command,
     builder::{StringValueParser, TypedValueParser},
@@ -29,6 +29,10 @@ fn validated<T: Send + Sync + Clone + 'static>(
     parse: fn(&str) -> std::result::Result<T, String>,
 ) -> impl TypedValueParser<Value = T> {
     UsageParser(StringValueParser::new().try_map(move |value: String| parse(&value)))
+}
+fn value_enum<T: clap::ValueEnum + Send + Sync + Clone + 'static>()
+-> impl TypedValueParser<Value = T> {
+    UsageParser(clap::builder::EnumValueParser::<T>::new())
 }
 fn group(name: &str, about: &str) -> Command {
     Command::new(name.to_owned())
@@ -255,7 +259,7 @@ pub fn raw_command() -> Command {
         );
     let stroke = group(
         "stroke",
-        "Inspect and convert reMarkable v6 binary stroke (.rm) files",
+        "Inspect, compile, render, and trace local v6 binary stroke (.rm) files",
     )
     .subcommand(
         Command::new("inspect")
@@ -281,6 +285,178 @@ pub fn raw_command() -> Command {
             .arg(
                 text("height", "0", "Canvas height in points (default: 595.275)")
                     .value_parser(validated(numbers::float)),
+            ),
+    )
+    .subcommand(
+        Command::new("compile")
+            .about("Compile a declarative InkScene JSON file into a v6 .rm file or patch one layer")
+            .arg(positional("scene.json", v::nonempty))
+            .arg(
+                checked("output", v::nonempty, "Required destination path for compiled .rm file")
+                    .short('o')
+                    .required(true),
+            )
+            .arg(
+                checked(
+                    "layer",
+                    v::layer_name,
+                    "Compile only this named layer and patch it into --patch",
+                )
+                .requires("patch"),
+            )
+            .arg(
+                checked(
+                    "patch",
+                    v::nonempty,
+                    "Existing .rm file to patch with the compiled --layer",
+                )
+                .requires("layer"),
+            ),
+    )
+    .subcommand(
+        Command::new("render")
+            .about("Render a local .rm file directly to a standalone PNG preview")
+            .arg(positional("file.rm", v::nonempty))
+            .arg(
+                checked("output", v::nonempty, "Required destination path for PNG image")
+                    .short('o')
+                    .required(true),
+            )
+            .arg(
+                Arg::new("profile")
+                    .long("profile")
+                    .allow_hyphen_values(true)
+                    .default_value("remarkable2")
+                    .value_parser(value_enum::<stroke::Profile>())
+                    .help("Hardware canvas profile (remarkable2, paper-pro, paper-pro-move)"),
+            )
+            .arg(
+                Arg::new("orientation")
+                    .long("orientation")
+                    .allow_hyphen_values(true)
+                    .default_value("portrait")
+                    .value_parser(value_enum::<stroke::Orientation>())
+                    .help("Page orientation (portrait, landscape)"),
+            )
+            .arg(
+                Arg::new("dpi")
+                    .long("dpi")
+                    .allow_hyphen_values(true)
+                    .value_parser(validated(v::positive_dpi))
+                    .help("Output DPI (defaults to the profile's native DPI)"),
+            )
+            .arg(
+                Arg::new("background")
+                    .long("background")
+                    .allow_hyphen_values(true)
+                    .default_value("paper")
+                    .value_parser(value_enum::<stroke::Background>())
+                    .help("Canvas background fill (paper, white, transparent)"),
+            )
+            .arg(boolean("grid", "Overlay coordinate grid and tick labels"))
+            .arg(boolean("margins", "Overlay page safe-margin guides"))
+            .arg(
+                Arg::new("layer")
+                    .long("layer")
+                    .action(ArgAction::Append)
+                    .allow_hyphen_values(true)
+                    .value_parser(validated(v::layer_name))
+                    .help("Render only the named layer (repeatable)"),
+            )
+            .arg(
+                Arg::new("crop")
+                    .long("crop")
+                    .allow_hyphen_values(true)
+                    .value_parser(validated(v::crop))
+                    .help("Coordinate-space crop rectangle formatted as x,y,w,h"),
+            ),
+    )
+    .subcommand(
+        Command::new("swatch")
+            .about("Generate a hardware calibration swatch .rm file")
+            .arg(
+                checked("output", v::nonempty, "Required destination path for swatch .rm file")
+                    .short('o')
+                    .required(true),
+            )
+            .arg(
+                Arg::new("profile")
+                    .long("profile")
+                    .allow_hyphen_values(true)
+                    .required(true)
+                    .value_parser(value_enum::<stroke::Profile>())
+                    .help("Required hardware canvas profile (remarkable2, paper-pro, paper-pro-move)"),
+            )
+            .arg(
+                Arg::new("orientation")
+                    .long("orientation")
+                    .allow_hyphen_values(true)
+                    .default_value("portrait")
+                    .value_parser(value_enum::<stroke::Orientation>())
+                    .help("Page orientation (portrait, landscape)"),
+            ),
+    )
+    .subcommand(
+        Command::new("trace")
+            .about("Trace a PNG, JPEG, or WebP raster image into layered native .rm strokes")
+            .arg(positional("image", v::nonempty))
+            .arg(
+                checked("output", v::nonempty, "Required destination path for traced .rm file")
+                    .short('o')
+                    .required(true),
+            )
+            .arg(
+                Arg::new("preset")
+                    .long("preset")
+                    .allow_hyphen_values(true)
+                    .default_value("pencil-sketch")
+                    .value_parser(value_enum::<stroke::TracePreset>())
+                    .help("Artistic decomposition preset (line-art, pencil-sketch, painterly, color-wash)"),
+            )
+            .arg(
+                Arg::new("profile")
+                    .long("profile")
+                    .allow_hyphen_values(true)
+                    .default_value("remarkable2")
+                    .value_parser(value_enum::<stroke::Profile>())
+                    .help("Hardware canvas profile (remarkable2, paper-pro, paper-pro-move)"),
+            )
+            .arg(
+                Arg::new("orientation")
+                    .long("orientation")
+                    .allow_hyphen_values(true)
+                    .default_value("portrait")
+                    .value_parser(value_enum::<stroke::Orientation>())
+                    .help("Page orientation (portrait, landscape)"),
+            )
+            .arg(
+                Arg::new("fit")
+                    .long("fit")
+                    .allow_hyphen_values(true)
+                    .default_value("contain")
+                    .value_parser(value_enum::<stroke::FitMode>())
+                    .help("Image framing mode within page margins (contain, cover)"),
+            )
+            .arg(
+                Arg::new("max-strokes")
+                    .long("max-strokes")
+                    .allow_hyphen_values(true)
+                    .value_parser(validated(v::positive_count))
+                    .help("Override preset maximum stroke budget"),
+            )
+            .arg(
+                Arg::new("max-points")
+                    .long("max-points")
+                    .allow_hyphen_values(true)
+                    .value_parser(validated(v::positive_count))
+                    .help("Override preset maximum point budget"),
+            )
+            .arg(
+                Arg::new("seed")
+                    .long("seed")
+                    .allow_hyphen_values(true)
+                    .value_parser(validated(v::seed))
+                    .help("Override deterministic RNG seed"),
             ),
     );
     let skill = Command::new("skill")

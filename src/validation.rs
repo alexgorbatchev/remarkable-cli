@@ -108,6 +108,56 @@ pub fn template(value: &str) -> std::result::Result<String, String> {
         Ok(value.into())
     }
 }
+pub fn layer_name(value: &str) -> std::result::Result<String, String> {
+    if value.is_empty() {
+        Err("layer name must not be empty".into())
+    } else {
+        Ok(value.into())
+    }
+}
+pub fn positive_dpi(value: &str) -> std::result::Result<i32, String> {
+    let parsed = crate::numbers::integer(value)?;
+    if (1..=i64::from(i32::MAX)).contains(&parsed) {
+        Ok(parsed as i32)
+    } else {
+        Err("DPI must be a positive integer".into())
+    }
+}
+pub fn positive_count(value: &str) -> std::result::Result<usize, String> {
+    let parsed = crate::numbers::integer(value)?;
+    if parsed >= 1 {
+        usize::try_from(parsed).map_err(|_| "limit must be a positive integer".into())
+    } else {
+        Err("limit must be 1 or greater".into())
+    }
+}
+pub fn seed(value: &str) -> std::result::Result<u64, String> {
+    crate::numbers::unsigned(value)
+}
+pub fn crop(value: &str) -> std::result::Result<remarkable_render::CropRegion, String> {
+    let parts: Vec<&str> = value.split(',').collect();
+    if parts.len() != 4 {
+        return Err(format!("crop must be formatted as x,y,w,h (got {value:?})"));
+    }
+    let mut values = [0.0_f64; 4];
+    for (slot, part) in values.iter_mut().zip(parts) {
+        let parsed = crate::numbers::float(part.trim())?;
+        if !parsed.is_finite() {
+            return Err("crop coordinates must be finite numbers".into());
+        }
+        *slot = parsed;
+    }
+    let [x, y, width, height] = values;
+    if width <= 0.0 || height <= 0.0 {
+        return Err("crop width and height must be positive".into());
+    }
+    Ok(remarkable_render::CropRegion::Coordinates {
+        x,
+        y,
+        width,
+        height,
+    })
+}
 /// The directory name `doc sync` exports a document into.
 pub fn document_dir(title: &str, id: &str) -> std::result::Result<String, String> {
     let value = title.replace(['/', '\\'], "-").trim().to_string();

@@ -29,6 +29,33 @@ pub fn integer(value: &str) -> Result<i64, String> {
     i64::from_str_radix(&format!("{sign}{}", body.replace('_', "")), radix).map_err(|_| invalid())
 }
 
+/// Parses an unsigned 64-bit integer using the same radix rules as [`integer`].
+pub fn unsigned(value: &str) -> Result<u64, String> {
+    let invalid = || format!("invalid unsigned integer {value:?}");
+    let digits = match value.as_bytes().first() {
+        Some(b'+') => &value[1..],
+        Some(b'-') => return Err(invalid()),
+        _ => value,
+    };
+    let lower = digits.to_ascii_lowercase();
+    let (radix, body) = match lower.get(..2) {
+        Some("0x") => (16, &lower[2..]),
+        Some("0b") => (2, &lower[2..]),
+        Some("0o") => (8, &lower[2..]),
+        _ if lower.len() > 1 && lower.starts_with('0') => (8, &lower[1..]),
+        _ => (10, lower.as_str()),
+    };
+    if body.is_empty()
+        || body.ends_with('_')
+        || body.contains("__")
+        || (radix == 10 && body.contains('_'))
+        || !body.chars().all(|c| c == '_' || c.is_digit(radix))
+    {
+        return Err(invalid());
+    }
+    u64::from_str_radix(&body.replace('_', ""), radix).map_err(|_| invalid())
+}
+
 /// An integer narrowed to the range rendering accepts.
 pub fn dpi(value: &str) -> Result<i32, String> {
     Ok(integer(value)?.clamp(i32::MIN.into(), i32::MAX.into()) as i32)

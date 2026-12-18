@@ -5,7 +5,7 @@ use crate::{
     error::{Error, Result, ResultExt, after_commit, message},
     import,
     output::Output,
-    settings, upload,
+    settings, stroke, upload,
 };
 use clap::ArgMatches;
 use cli_command_kit::{HelpOptions, Mode, SkillSource};
@@ -194,6 +194,11 @@ fn timeout(m: &ArgMatches) -> u64 {
             ) => 300,
             _ => 30,
         },
+        Some(("stroke", stroke)) => match stroke.subcommand_name() {
+            Some("trace") => 120,
+            Some("render") => 60,
+            _ => 30,
+        },
         _ => 30,
     }
 }
@@ -304,18 +309,90 @@ pub async fn dispatch(
             out.write_all(&bytes)?;
             Ok(())
         }
-        Some(("stroke", stroke)) => {
-            let (verb, args) = stroke
+        Some(("stroke", stroke_cmd)) => {
+            let (verb, args) = stroke_cmd
                 .subcommand()
                 .ok_or_else(|| message("stroke command required"))?;
-            let path = Path::new(s(args, "file.rm"));
             match verb {
-                "inspect" => doc::stroke_inspect(path, output, out),
+                "inspect" => doc::stroke_inspect(Path::new(s(args, "file.rm")), output, out),
                 "export" => doc::stroke_export(
-                    path,
+                    Path::new(s(args, "file.rm")),
                     *args.get_one::<f64>("width").unwrap_or(&0.0),
                     *args.get_one::<f64>("height").unwrap_or(&0.0),
                     s(args, "output"),
+                    output,
+                    out,
+                ),
+                "compile" => stroke::compile(
+                    stroke::CompileOptions {
+                        scene: Path::new(s(args, "scene.json")),
+                        output: Path::new(s(args, "output")),
+                        layer: args.get_one::<String>("layer").map(String::as_str),
+                        patch: args.get_one::<String>("patch").map(Path::new),
+                    },
+                    output,
+                    out,
+                ),
+                "render" => stroke::render(
+                    stroke::RenderOptions {
+                        input: Path::new(s(args, "file.rm")),
+                        output: Path::new(s(args, "output")),
+                        profile: *args
+                            .get_one::<stroke::Profile>("profile")
+                            .unwrap_or(&stroke::Profile::Remarkable2),
+                        orientation: *args
+                            .get_one::<stroke::Orientation>("orientation")
+                            .unwrap_or(&stroke::Orientation::Portrait),
+                        dpi: args.get_one::<i32>("dpi").copied(),
+                        background: *args
+                            .get_one::<stroke::Background>("background")
+                            .unwrap_or(&stroke::Background::Paper),
+                        grid: b(args, "grid"),
+                        margins: b(args, "margins"),
+                        layers: args
+                            .get_many::<String>("layer")
+                            .map(|values| values.cloned().collect())
+                            .unwrap_or_default(),
+                        crop: args
+                            .get_one::<remarkable_render::CropRegion>("crop")
+                            .copied(),
+                    },
+                    output,
+                    out,
+                ),
+                "swatch" => stroke::swatch(
+                    stroke::SwatchOptions {
+                        output: Path::new(s(args, "output")),
+                        profile: *args
+                            .get_one::<stroke::Profile>("profile")
+                            .expect("required profile argument"),
+                        orientation: *args
+                            .get_one::<stroke::Orientation>("orientation")
+                            .unwrap_or(&stroke::Orientation::Portrait),
+                    },
+                    output,
+                    out,
+                ),
+                "trace" => stroke::trace(
+                    stroke::TraceOptions {
+                        image: Path::new(s(args, "image")),
+                        output: Path::new(s(args, "output")),
+                        preset: *args
+                            .get_one::<stroke::TracePreset>("preset")
+                            .unwrap_or(&stroke::TracePreset::PencilSketch),
+                        profile: *args
+                            .get_one::<stroke::Profile>("profile")
+                            .unwrap_or(&stroke::Profile::Remarkable2),
+                        orientation: *args
+                            .get_one::<stroke::Orientation>("orientation")
+                            .unwrap_or(&stroke::Orientation::Portrait),
+                        fit: *args
+                            .get_one::<stroke::FitMode>("fit")
+                            .unwrap_or(&stroke::FitMode::Contain),
+                        max_strokes: args.get_one::<usize>("max-strokes").copied(),
+                        max_points: args.get_one::<usize>("max-points").copied(),
+                        seed: args.get_one::<u64>("seed").copied(),
+                    },
                     output,
                     out,
                 ),

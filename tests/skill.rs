@@ -1,6 +1,6 @@
 use clap::Command;
 use cli_command_kit::Mode;
-use remarkable_cli::{commands, skill};
+use remarkable_cli::{commands, skill, stroke};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn sections(text: &str) -> Vec<(&str, &str)> {
@@ -82,7 +82,14 @@ fn check(
                 | clap::ArgAction::SetFalse
         ) {
             "`bool`"
-        } else if native == std::any::TypeId::of::<String>() {
+        } else if native == std::any::TypeId::of::<String>()
+            || native == std::any::TypeId::of::<stroke::Profile>()
+            || native == std::any::TypeId::of::<stroke::Orientation>()
+            || native == std::any::TypeId::of::<stroke::Background>()
+            || native == std::any::TypeId::of::<stroke::TracePreset>()
+            || native == std::any::TypeId::of::<stroke::FitMode>()
+            || native == std::any::TypeId::of::<remarkable_render::CropRegion>()
+        {
             "`string`"
         } else if native == std::any::TypeId::of::<bool>() {
             "`bool`"
@@ -91,6 +98,7 @@ fn check(
         } else if native == std::any::TypeId::of::<usize>()
             || native == std::any::TypeId::of::<i32>()
             || native == std::any::TypeId::of::<i64>()
+            || native == std::any::TypeId::of::<u64>()
         {
             "`int`"
         } else {

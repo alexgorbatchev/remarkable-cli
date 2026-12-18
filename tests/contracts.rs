@@ -2,11 +2,11 @@ use cli_command_kit::Mode;
 use remarkable_cli::{
     commands,
     error::{Error, after_commit},
-    json,
+    json, numbers,
     output::{Output, TreeNode},
     search,
     settings::{self, PageMap},
-    upload, validation as v,
+    stroke, upload, validation as v,
 };
 use remarkable_cloud::UpdateState;
 
@@ -138,6 +138,13 @@ fn json_numeric_comparison_is_exact_without_expanding_exponents() {
         ("1e99999999999999999999", "10e99999999999999999998", true),
         ("{\"a\":1,\"b\":[2]}", "{\"b\":[2.0],\"a\":1e0}", true),
         ("[1,2]", "[2,1]", false),
+        ("\"hello\"", "\"hello\"", true),
+        ("\"hello\"", "\"world\"", false),
+        ("true", "true", true),
+        ("true", "false", false),
+        ("null", "null", true),
+        ("1", "\"1\"", false),
+        ("1e+2", "100", true),
     ] {
         let a = serde_json::value::RawValue::from_string(a.into()).unwrap();
         let b = serde_json::value::RawValue::from_string(b.into()).unwrap();
@@ -467,11 +474,178 @@ fn native_command_tree_rejects_invalid_offline_flags_before_credentials() {
         vec!["doc", "push", "id", "a.rm", "--page=-1"],
         vec!["doc", "push", "id", "", "--page=0"],
         vec!["doc", "push", "id", "a.rm", "--page=0", "--replace=maybe"],
+        vec!["stroke", "compile", "scene.json"],
+        vec!["stroke", "compile", "", "-o", "out.rm"],
+        vec!["stroke", "compile", "scene.json", "-o", ""],
+        vec![
+            "stroke",
+            "compile",
+            "scene.json",
+            "-o",
+            "out.rm",
+            "--layer",
+            "Art",
+        ],
+        vec![
+            "stroke",
+            "compile",
+            "scene.json",
+            "-o",
+            "out.rm",
+            "--patch",
+            "base.rm",
+        ],
+        vec![
+            "stroke",
+            "compile",
+            "scene.json",
+            "-o",
+            "out.rm",
+            "--layer",
+            "",
+            "--patch",
+            "base.rm",
+        ],
+        vec![
+            "stroke",
+            "compile",
+            "scene.json",
+            "-o",
+            "out.rm",
+            "--layer",
+            "Art",
+            "--patch",
+            "",
+        ],
+        vec!["stroke", "render", "a.rm"],
+        vec!["stroke", "render", "", "-o", "out.png"],
+        vec![
+            "stroke",
+            "render",
+            "a.rm",
+            "-o",
+            "out.png",
+            "--profile",
+            "bad",
+        ],
+        vec![
+            "stroke",
+            "render",
+            "a.rm",
+            "-o",
+            "out.png",
+            "--orientation",
+            "diagonal",
+        ],
+        vec!["stroke", "render", "a.rm", "-o", "out.png", "--dpi", "0"],
+        vec!["stroke", "render", "a.rm", "-o", "out.png", "--dpi", "-72"],
+        vec![
+            "stroke",
+            "render",
+            "a.rm",
+            "-o",
+            "out.png",
+            "--background",
+            "sepia",
+        ],
+        vec!["stroke", "render", "a.rm", "-o", "out.png", "--grid=maybe"],
+        vec![
+            "stroke",
+            "render",
+            "a.rm",
+            "-o",
+            "out.png",
+            "--margins=maybe",
+        ],
+        vec!["stroke", "render", "a.rm", "-o", "out.png", "--layer", ""],
+        vec![
+            "stroke", "render", "a.rm", "-o", "out.png", "--crop", "1,2,3",
+        ],
+        vec![
+            "stroke", "render", "a.rm", "-o", "out.png", "--crop", "0,0,0,10",
+        ],
+        vec![
+            "stroke",
+            "render",
+            "a.rm",
+            "-o",
+            "out.png",
+            "--crop",
+            "0,0,10,-5",
+        ],
+        vec![
+            "stroke",
+            "render",
+            "a.rm",
+            "-o",
+            "out.png",
+            "--crop",
+            "NaN,0,10,10",
+        ],
+        vec!["stroke", "swatch", "-o", "swatch.rm"],
+        vec!["stroke", "swatch", "--profile", "paper-pro"],
+        vec!["stroke", "swatch", "-o", "swatch.rm", "--profile", "bad"],
+        vec![
+            "stroke",
+            "swatch",
+            "-o",
+            "swatch.rm",
+            "--profile",
+            "paper-pro",
+            "--orientation",
+            "bad",
+        ],
+        vec!["stroke", "trace", "img.png"],
+        vec!["stroke", "trace", "", "-o", "out.rm"],
+        vec![
+            "stroke", "trace", "img.png", "-o", "out.rm", "--preset", "oil",
+        ],
+        vec![
+            "stroke",
+            "trace",
+            "img.png",
+            "-o",
+            "out.rm",
+            "--profile",
+            "bad",
+        ],
+        vec![
+            "stroke",
+            "trace",
+            "img.png",
+            "-o",
+            "out.rm",
+            "--orientation",
+            "bad",
+        ],
+        vec![
+            "stroke", "trace", "img.png", "-o", "out.rm", "--fit", "stretch",
+        ],
+        vec![
+            "stroke",
+            "trace",
+            "img.png",
+            "-o",
+            "out.rm",
+            "--max-strokes",
+            "0",
+        ],
+        vec![
+            "stroke",
+            "trace",
+            "img.png",
+            "-o",
+            "out.rm",
+            "--max-points",
+            "-1",
+        ],
+        vec!["stroke", "trace", "img.png", "-o", "out.rm", "--seed", "-1"],
     ] {
         assert!(
             commands::raw_command()
-                .try_get_matches_from(std::iter::once("remarkable").chain(args))
-                .is_err()
+                .try_get_matches_from(std::iter::once("remarkable").chain(args.clone()))
+                .is_err(),
+            "expected error for {args:?}"
         );
     }
     let m = commands::raw_command()
@@ -494,6 +668,153 @@ fn native_command_tree_rejects_invalid_offline_flags_before_credentials() {
             .get_one::<usize>("page")
             .unwrap(),
         16
+    );
+    let render_matches = commands::raw_command()
+        .try_get_matches_from([
+            "remarkable",
+            "stroke",
+            "render",
+            "page.rm",
+            "-o",
+            "out.png",
+            "--layer",
+            "Base",
+            "--layer",
+            "Detail",
+            "--crop",
+            "-200,100,400,300",
+            "--dpi",
+            "0x90",
+        ])
+        .unwrap();
+    let render_args = render_matches
+        .subcommand()
+        .unwrap()
+        .1
+        .subcommand()
+        .unwrap()
+        .1;
+    let layers: Vec<&str> = render_args
+        .get_many::<String>("layer")
+        .unwrap()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(layers, ["Base", "Detail"]);
+    assert_eq!(*render_args.get_one::<i32>("dpi").unwrap(), 144);
+    assert_eq!(
+        *render_args
+            .get_one::<remarkable_render::CropRegion>("crop")
+            .unwrap(),
+        remarkable_render::CropRegion::Coordinates {
+            x: -200.0,
+            y: 100.0,
+            width: 400.0,
+            height: 300.0,
+        }
+    );
+}
+
+#[test]
+fn stroke_offline_parsers_and_ink_error_classification_enforce_contracts() {
+    for (input, expected) in [
+        ("0", 0_u64),
+        ("+42", 42),
+        ("012", 10),
+        ("0x_FF", 255),
+        ("0b1_01", 5),
+        ("0o_12", 10),
+        ("18446744073709551615", u64::MAX),
+    ] {
+        assert_eq!(numbers::unsigned(input), Ok(expected), "{input}");
+        assert_eq!(v::seed(input), Ok(expected), "{input}");
+    }
+    for bad in ["", "-1", "1_", "1__2", "08", "18446744073709551616", "abc"] {
+        assert!(numbers::unsigned(bad).is_err(), "{bad}");
+    }
+    assert_eq!(v::layer_name("Ink"), Ok("Ink".into()));
+    assert!(v::layer_name("").is_err());
+    assert_eq!(v::positive_dpi("226"), Ok(226));
+    assert_eq!(v::positive_dpi("0x48"), Ok(72));
+    for bad in ["0", "-1", "3000000000", "abc"] {
+        assert!(v::positive_dpi(bad).is_err(), "{bad}");
+    }
+    assert_eq!(v::positive_count("1"), Ok(1));
+    assert_eq!(v::positive_count("0x10"), Ok(16));
+    for bad in ["0", "-5", "abc"] {
+        assert!(v::positive_count(bad).is_err(), "{bad}");
+    }
+    assert_eq!(
+        v::crop(" -100 , 25.5 , 200 , 300.25 "),
+        Ok(remarkable_render::CropRegion::Coordinates {
+            x: -100.0,
+            y: 25.5,
+            width: 200.0,
+            height: 300.25,
+        })
+    );
+    for bad in [
+        "",
+        "1,2,3",
+        "1,2,3,4,5",
+        "0,0,0,10",
+        "0,0,10,0",
+        "0,0,-1,10",
+        "inf,0,10,10",
+        "NaN,0,10,10",
+        "a,0,10,10",
+    ] {
+        assert!(v::crop(bad).is_err(), "{bad}");
+    }
+
+    let mut buf = Vec::new();
+    let output = Output::new(Mode::Agent);
+    assert!(
+        stroke::compile(
+            stroke::CompileOptions {
+                scene: std::path::Path::new("scene.json"),
+                output: std::path::Path::new("out.rm"),
+                layer: Some("Art"),
+                patch: None,
+            },
+            &output,
+            &mut buf,
+        )
+        .is_err()
+    );
+    assert!(
+        stroke::compile(
+            stroke::CompileOptions {
+                scene: std::path::Path::new("scene.json"),
+                output: std::path::Path::new("out.rm"),
+                layer: None,
+                patch: Some(std::path::Path::new("base.rm")),
+            },
+            &output,
+            &mut buf,
+        )
+        .is_err()
+    );
+
+    let missing_img = stroke::trace(
+        stroke::TraceOptions {
+            image: std::path::Path::new("/nonexistent/remarkable-cli-missing-image.png"),
+            output: std::path::Path::new("out.rm"),
+            preset: stroke::TracePreset::PencilSketch,
+            profile: stroke::Profile::Remarkable2,
+            orientation: stroke::Orientation::Portrait,
+            fit: stroke::FitMode::Contain,
+            max_strokes: None,
+            max_points: None,
+            seed: None,
+        },
+        &output,
+        &mut buf,
+    )
+    .unwrap_err();
+    assert_eq!(missing_img.exit_status(), 3);
+    assert_eq!(
+        Error::from(remarkable_ink::Error::LayerNotFound("missing".into())).exit_status(),
+        1
     );
 }
 

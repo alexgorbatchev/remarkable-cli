@@ -1069,11 +1069,22 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "image-webp",
  "moxcms",
  "num-traits",
  "png",
  "zune-core",
  "zune-jpeg",
+]
+
+[[package]]
+name = "image-webp"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f"
+dependencies = [
+ "byteorder-lite",
+ "quick-error",
 ]
 
 [[package]]
@@ -1523,6 +1534,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
+name = "quick-error"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
+
+[[package]]
 name = "quinn"
 version = "0.11.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1664,9 +1681,10 @@ dependencies = [
  "num-bigint",
  "pdfium-bundled",
  "remarkable-cloud",
+ "remarkable-ink",
  "remarkable-render",
  "reqwest",
- "rmscene",
+ "rmscene 0.1.0 (git+https://github.com/alexgorbatchev/rmscene-rust.git?rev=b242edd3bd998d3e09896f9e0afe8fcc0cb38677)",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -1708,15 +1726,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "remarkable-ink"
+version = "0.1.0"
+source = "git+https://github.com/alexgorbatchev/remarkable-ink-rust.git?rev=b98101b7a8253daaf429147acd6f5543634c0deb#b98101b7a8253daaf429147acd6f5543634c0deb"
+dependencies = [
+ "image",
+ "rmscene 0.1.0 (git+https://github.com/alexgorbatchev/rmscene-rust.git?rev=1249aeb2354c575763bf311f1ddc9d0e862d0dee)",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "remarkable-render"
 version = "0.1.0"
-source = "git+https://github.com/alexgorbatchev/remarkable-render-rust.git?rev=28e2cac20bb2a950753627d120dd14c9cfd16985#28e2cac20bb2a950753627d120dd14c9cfd16985"
+source = "git+https://github.com/alexgorbatchev/remarkable-render-rust.git?rev=79cdfd487a733de5e546ba877e6cea415e98eacb#79cdfd487a733de5e546ba877e6cea415e98eacb"
 dependencies = [
  "image",
  "pdfium-bundled",
  "pdfium-render",
  "resvg",
- "rmscene",
+ "rmscene 0.1.0 (git+https://github.com/alexgorbatchev/rmscene-rust.git?rev=13956586612431995d3481875e945917d0b2d0d9)",
  "sha2 0.11.3",
  "thiserror",
 ]
@@ -1800,7 +1830,17 @@ dependencies = [
 [[package]]
 name = "rmscene"
 version = "0.1.0"
+source = "git+https://github.com/alexgorbatchev/rmscene-rust.git?rev=1249aeb2354c575763bf311f1ddc9d0e862d0dee#1249aeb2354c575763bf311f1ddc9d0e862d0dee"
+
+[[package]]
+name = "rmscene"
+version = "0.1.0"
 source = "git+https://github.com/alexgorbatchev/rmscene-rust.git?rev=13956586612431995d3481875e945917d0b2d0d9#13956586612431995d3481875e945917d0b2d0d9"
+
+[[package]]
+name = "rmscene"
+version = "0.1.0"
+source = "git+https://github.com/alexgorbatchev/rmscene-rust.git?rev=b242edd3bd998d3e09896f9e0afe8fcc0cb38677#b242edd3bd998d3e09896f9e0afe8fcc0cb38677"
 
 [[package]]
 name = "roxmltree"

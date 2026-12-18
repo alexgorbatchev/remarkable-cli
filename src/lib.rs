@@ -14,6 +14,7 @@ pub mod search;
 pub mod settings;
 pub mod skill;
 pub mod snapshot;
+pub mod stroke;
 pub mod trace;
 pub mod upload;
 pub mod validation;

@@ -4,7 +4,7 @@ description: Use when operating the remarkable CLI for cloud documents, native h
 author: alexgorbatchev
 metadata:
   created_on: 2026-09-30 09:29
-  last_modified: 2026-12-18 12:12
+  last_modified: 2026-12-18 12:45
   status: current
 ---
 
@@ -27,7 +27,8 @@ metadata:
 - `doc search`, `doc links`, `doc cat --format pdf|text`, `doc render` and PNG `doc sync`
   need the document's background PDF and fail with the document ID without one. Native
   stroke export works regardless. `doc render` composites background and strokes to PNG;
-  `doc cat` SVG and `stroke export` hold strokes only.
+  `doc cat` SVG and `stroke export` hold strokes only; `stroke render` renders local `.rm`
+  files directly to PNG offline.
 - Redirect `doc cat` binary output to a file. Keep stderr separate; `--debug` logs go there.
 - Errors go to stderr once, prefixed `ERR: ` (agent) or `[ERROR] ` (human). Invocation
   errors (bad flags, argument counts, values rejected before cloud or file access) print
@@ -83,7 +84,7 @@ shorthand, type and default, formats, output, and side effects.
 | `AGENT=1 remarkable skill reference cat native` | `doc archive`, `doc import`, `doc push`: native ZIP snapshots, stroke imports, and single-page stroke push. |
 | `AGENT=1 remarkable skill reference cat pages` | `doc cat`, `doc render`, `doc sync`: PDF, text, `.rm`, SVG, and PNG page output. |
 | `AGENT=1 remarkable skill reference cat settings` | `doc settings`, `doc settings transfer`: page tag and viewport transfer. |
-| `AGENT=1 remarkable skill reference cat strokes` | `stroke`, `stroke inspect`, `stroke export`: local `.rm` files. |
+| `AGENT=1 remarkable skill reference cat strokes` | `stroke`, `stroke inspect`, `stroke export`, `stroke compile`, `stroke render`, `stroke swatch`, `stroke trace`: local `.rm` inspection, compilation, PNG/SVG preview, calibration swatches, and raster tracing. |
 | `AGENT=1 remarkable skill reference cat upload` | `doc create`, `doc upload`, `doc upload-check`: blank native notebooks, new PDF documents, and recovery evidence. |
 
 ## `remarkable skill`

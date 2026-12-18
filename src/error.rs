@@ -16,6 +16,8 @@ pub enum Error {
     #[error(transparent)]
     Render(#[from] remarkable_render::Error),
     #[error(transparent)]
+    Ink(#[from] remarkable_ink::Error),
+    #[error(transparent)]
     Stroke(#[from] rmscene::Error),
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -213,6 +215,7 @@ impl Error {
             {
                 3
             }
+            Self::Ink(error) if has_not_found(error) => 3,
             Self::Deadline => 5,
             _ => 1,
         }
@@ -252,6 +255,18 @@ fn cloud_status(error: &Cloud) -> u8 {
         _ if error.kind() == Some(ErrorKind::ItemNotFound) => 3,
         _ => 1,
     }
+}
+fn has_not_found(error: &(dyn std::error::Error + 'static)) -> bool {
+    let mut source = Some(error);
+    while let Some(err) = source {
+        if let Some(io_err) = err.downcast_ref::<io::Error>()
+            && io_err.kind() == io::ErrorKind::NotFound
+        {
+            return true;
+        }
+        source = err.source();
+    }
+    false
 }
 fn failed_network(error: &reqwest::Error) -> bool {
     if error.is_timeout() || error.is_body() || error.is_decode() || error.is_dns() {
