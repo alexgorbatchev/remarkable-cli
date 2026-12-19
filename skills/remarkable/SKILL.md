@@ -1,10 +1,10 @@
 ---
 name: remarkable
-description: Use when operating the remarkable CLI for cloud documents, native handwriting, rendering, authentication, or local .rm files.
+description: Use when operating the remarkable CLI for cloud documents, native handwriting, ink art and illustration, rendering, authentication, or local .rm files.
 author: alexgorbatchev
 metadata:
   created_on: 2026-09-30 09:29
-  last_modified: 2026-12-18 12:45
+  last_modified: 2026-12-18 16:04
   status: current
 ---
 
@@ -39,6 +39,8 @@ metadata:
   `https://my.remarkable.com/device/desktop/connect` URL.
 - `doc sync` skips any existing path; use `--force` after cloud or DPI changes, since
   `skipped` means present, not fresh.
+- Before authoring native ink art, illustrations, or custom `.rm` scenes, read the `ink-art`
+  reference (`AGENT=1 remarkable skill reference cat ink-art`).
 - If an installed binary rejects a listed command or option, check `--version` and use
   that binary's own `AGENT=1 remarkable skill` and references.
 
@@ -81,6 +83,7 @@ shorthand, type and default, formats, output, and side effects.
 | `AGENT=1 remarkable skill reference cat completion` | `completion`, `completion bash`, `completion zsh`, `completion fish`, `completion powershell`: shell completion scripts. |
 | `AGENT=1 remarkable skill reference cat documents` | `doc`, `doc list`, `doc tree`, `doc inspect`, `doc search`, `doc links`: finding documents, page counts, PDF text search, hyperlinks. |
 | `AGENT=1 remarkable skill reference cat global` | `remarkable` and `help`: global flags, credential and cache locations, environment variables, HTTP timeouts, retries, redirects. |
+| `AGENT=1 remarkable skill reference cat ink-art` | Art authoring: workflow selection, offline QA loop, and Paper Pro hardware brush/color physics. |
 | `AGENT=1 remarkable skill reference cat native` | `doc archive`, `doc import`, `doc push`: native ZIP snapshots, stroke imports, and single-page stroke push. |
 | `AGENT=1 remarkable skill reference cat pages` | `doc cat`, `doc render`, `doc sync`: PDF, text, `.rm`, SVG, and PNG page output. |
 | `AGENT=1 remarkable skill reference cat settings` | `doc settings`, `doc settings transfer`: page tag and viewport transfer. |

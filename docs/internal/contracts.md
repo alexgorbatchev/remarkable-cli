@@ -1,16 +1,16 @@
 ---
 created_on: 2026-10-14 08:51
-last_modified: 2026-12-18 12:12
+last_modified: 2026-12-18 16:04
 status: current
 ---
 
 # Native remarkable command contracts
 
-This reference describes implementation boundaries and source differences for maintainers. End-user command contracts live in the canonical embedded skill and nine topic references.
+This reference describes implementation boundaries and source differences for maintainers. End-user command contracts live in the canonical embedded skill and ten topic references (including the `ink-art` art-authoring and Paper Pro hardware physics reference).
 
 ## Commands and output
 
-The command tree covers authentication/status, document listing/tree/inspection/search/links, byte extraction, PNG rendering, directory synchronization, verified ZIP archives, native stroke imports and single-page pushes, blank native notebook creation, PDF creation/recovery checks, mapped settings transfer, local stroke inspection/export, embedded skill/reference printing, root help, and Bash/Zsh/Fish/PowerShell completion.
+The command tree covers authentication/status, document listing/tree/inspection/search/links, byte extraction, PNG rendering, directory synchronization, verified ZIP archives, native stroke imports and single-page pushes, blank native notebook creation, PDF creation/recovery checks, mapped settings transfer, local stroke inspection/export/compilation/PNG rendering/calibration swatches/raster tracing, embedded skill/reference printing, root help, and Bash/Zsh/Fish/PowerShell completion.
 
 Clap owns command parsing, boolean values, strict required options, numeric values, and shell completions. `cli-command-kit` owns human tree and agent help formatting. Application value parsers preserve the source's signed base-zero page-index syntax and file-independent validation. Root-only generated help avoids nested generated commands. Help in agent mode starts with the embedded-skill alert; version output is the Cargo package version and a newline. Numbers and booleans keep the established value syntax (`src/numbers.rs`), and a repeated flag keeps its last value.
 
@@ -20,7 +20,7 @@ Shared output writes escaped agent TSV/key-values/bullet trees and human ASCII t
 
 - Native [Clap commands](https://docs.rs/clap/latest/clap/struct.Command.html) and [clap_complete](https://docs.rs/clap_complete/latest/clap_complete/) replace Cobra/pflag and Go shell generators.
 - Sibling `remarkable-cloud` supplies typed authentication, manifests/cache/resolution, HTTP recovery/redirect policy, transactional mutation snapshots, and progress callbacks.
-- Sibling `rmscene` and `remarkable-render` supply binary stroke decoding/SVG and pinned PDFium PDF/text/link/PNG operations. The CLI does not invoke the Go binary or external PDF tools.
+- Sibling `rmscene`, `remarkable-render`, and `remarkable-ink` (with `raster`) supply binary stroke decoding/SVG, pinned PDFium PDF/text/link/PNG operations, standalone `.rm`-to-PNG rendering calibrated to Paper Pro hardware, and declarative/raster native ink synthesis. The CLI does not invoke the Go binary or external PDF tools.
 - Serde raw JSON preserves unknown tokens; exact numeric comparison uses arbitrary-precision integer coefficient/exponent normalization. ICU simple case folding implements source text search semantics. Native ZIP and adjacent temporary files implement archive/evidence publication.
 
 ## Mutations and cancellation
