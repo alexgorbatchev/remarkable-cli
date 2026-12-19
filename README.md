@@ -1,6 +1,6 @@
 `remarkable` is a command-line tool for reMarkable owners and automation that browse cloud documents, inspect and author native v6 ink strokes, render standalone or PDF-backed previews, and publish notebooks, strokes, tags, and view settings.
 
-| Painterly portrait (`stroke trace`) | Native `.rm` on reMarkable Paper Pro | Declarative JSON scene (`stroke compile`) | Calibration swatch (`--grid --margins`) |
+| Painterly portrait ([source](examples/mona-lisa.jpg)) | Native `.rm` on reMarkable Paper Pro | Declarative scene ([JSON](examples/celestial-astrolabe.json) · [generator](examples/celestial-astrolabe.ts)) | Calibration swatch (`--grid --margins`) |
 | :---: | :---: | :---: | :---: |
 | ![Mona Lisa traced to 8,757 native .rm strokes and rendered offline](docs/assets/mona-lisa.png) | ![Native .rm painterly landscape opened on physical reMarkable Paper Pro](docs/assets/painterly-paper-pro.jpg) | ![Celestial astrolabe and compass rose compiled from declarative InkScene JSON](docs/assets/celestial-astrolabe.png) | ![Paper Pro calibration swatch rendered with coordinate grid and margin guides](docs/assets/calibration-swatch-grid.png) |
 
@@ -62,12 +62,12 @@ Local native ink authoring, offline PNG preview, and cloud publishing:
 ```sh
 remarkable stroke swatch -o swatch.rm --profile paper-pro
 remarkable stroke render swatch.rm -o swatch.png --profile paper-pro --dpi 140 --grid --margins
-remarkable stroke trace painting.jpg -o painting.rm --preset painterly --profile paper-pro
-remarkable stroke render painting.rm -o preview.png --profile paper-pro --dpi 140
-remarkable stroke compile scene.json -o scene.rm
-remarkable stroke compile scene.json -o scene.rm --layer Foliage --patch scene.rm
+remarkable stroke trace examples/mona-lisa.jpg -o mona-lisa.rm --preset painterly --profile paper-pro --fit cover
+remarkable stroke render mona-lisa.rm -o preview.png --profile paper-pro --dpi 140
+remarkable stroke compile examples/celestial-astrolabe.json -o astrolabe.rm
+remarkable stroke compile examples/celestial-astrolabe.json -o astrolabe.rm --layer starfield --patch astrolabe.rm
 remarkable doc create --title "Sketchbook" --pages 3 --orientation portrait --evidence create.json
-remarkable doc push "Sketchbook" painting.rm --page 0 --replace
+remarkable doc push "Sketchbook" mona-lisa.rm --page 0 --replace
 ```
 
 Local fixture inspection:
