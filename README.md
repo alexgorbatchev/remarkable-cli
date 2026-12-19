@@ -1,8 +1,8 @@
 `remarkable` is a command-line tool for reMarkable owners and automation that browse cloud documents, inspect and author native v6 ink strokes, render standalone or PDF-backed previews, and publish notebooks, strokes, tags, and view settings.
 
-| Painterly ink (offline PNG preview) | Same `.rm` on reMarkable Paper Pro | Declarative JSON scene (`stroke compile`) | Calibration swatch (`--grid --margins`) |
+| Painterly portrait (`stroke trace`) | Native `.rm` on reMarkable Paper Pro | Declarative JSON scene (`stroke compile`) | Calibration swatch (`--grid --margins`) |
 | :---: | :---: | :---: | :---: |
-| ![Painterly landscape rendered offline from native .rm strokes](docs/assets/painterly-render.png) | ![Native .rm painterly landscape opened on physical reMarkable Paper Pro](docs/assets/painterly-paper-pro.jpg) | ![Declarative InkScene JSON compiled to layered native .rm strokes](docs/assets/declarative-scene.png) | ![Paper Pro calibration swatch rendered with coordinate grid and margin guides](docs/assets/calibration-swatch-grid.png) |
+| ![Mona Lisa traced to 8,757 native .rm strokes and rendered offline](docs/assets/mona-lisa.png) | ![Native .rm painterly landscape opened on physical reMarkable Paper Pro](docs/assets/painterly-paper-pro.jpg) | ![Celestial astrolabe and compass rose compiled from declarative InkScene JSON](docs/assets/celestial-astrolabe.png) | ![Paper Pro calibration swatch rendered with coordinate grid and margin guides](docs/assets/calibration-swatch-grid.png) |
 
 # What It Does
 
