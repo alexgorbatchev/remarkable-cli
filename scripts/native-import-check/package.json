@@ -6,11 +6,11 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "commander": "14.0.3",
+    "commander": "15.1.0",
     "pdf-lib": "1.17.1"
   },
   "devDependencies": {
-    "@types/bun": "1.4.2",
-    "typescript": "7.1.0-beta"
+    "@types/bun": "1.4.5",
+    "typescript": "7.1.2"
   }
 }
