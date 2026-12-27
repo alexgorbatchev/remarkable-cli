@@ -266,7 +266,7 @@ Writes distinguish `staged`, `commit-unknown`, `committed`, and `verified`. Exit
 
 The native HTTP transport does not expose most unsuccessful proxy CONNECT response statuses; those failures can exit `1` rather than `5`. DNS failures are classified through the transport's typed DNS predicate. Cloud accounts and tablet select/move/erase behavior require separate authorized verification.
 
-The companion [native-import workflow](./AGENTS.md#agent-driven-native-import-check) creates a disposable initialized PDF, imports selected strokes, transfers settings, and saves previews and recovery evidence. It requires Bun 1.4.2+ and explicitly authorized cloud writes. Its `--binary` option selects the executable; its default is this project's `bin/remarkable`. A passed cloud check leaves tablet verification pending until the user checks navigation, editable handwriting, background preservation, and persistence after sync.
+The companion [native-import workflow](./AGENTS.md#agent-driven-native-import-check) creates a disposable initialized PDF, imports selected strokes, transfers settings, and saves previews and recovery evidence. It requires Bun 1.5.0+ and explicitly authorized cloud writes. Its `--binary` option selects the executable; its default is this project's `bin/remarkable`. A passed cloud check leaves tablet verification pending until the user checks navigation, editable handwriting, background preservation, and persistence after sync.
 
 # License
 

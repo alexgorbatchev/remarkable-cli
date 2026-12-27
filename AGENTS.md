@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 08:51
-last_modified: 2026-11-30 14:00
+last_modified: 2026-12-26 18:10
 status: current
 ---
 
@@ -18,7 +18,7 @@ Independent Rust package producing `remarkable`. The last Go revision is on the 
 - `just coverage` requires at least 90% line coverage; `just check` runs formatting, Clippy, tests, and coverage.
 - Development needs Rust/Cargo, `just`, `cargo-llvm-cov`, and LLVM tools. The `pdfium-bundled` build script downloads the digest-pinned PDFium library once with `curl` and embeds it; `.cargo/config.toml` keeps its extraction under `target/pdfium` in development. The embedded skill validator uses Bun with `--no-env-file`.
 - CI (`.github/workflows/ci.yml`) runs `just check` on Linux. `.github/workflows/release.yml` builds the six platform archives and publishes them for a `v*` tag, whose name must match the package version.
-- `just native-import-typecheck` installs locked companion dependencies and runs `tsc --noEmit`; the manual workflow requires Bun 1.4.2+.
+- `just native-import-typecheck` installs locked companion dependencies and runs `bun check`; the manual workflow requires Bun 1.5.0+.
 
 ## Contracts and grounding
 
@@ -38,7 +38,7 @@ Independent Rust package producing `remarkable`. The last Go revision is on the 
 
 ## Agent-Driven Native Import Check
 
-- Requires Bun 1.4.2+ and cloud credentials configured for `remarkable`.
+- Requires Bun 1.5.0+ and cloud credentials configured for `remarkable`.
 - Type-check the script: `just native-import-typecheck`.
 - Run outside CI: `just native-import-check <source-uuid> --page <0-based-index> <0-based-index> [<0-based-index>...]`. After the user's tablet check and final sync, run `just native-import-recheck <evidence-dir>` with the evidence directory the check printed.
 - Establish the user-designated source document and pages from available cloud data. The source must be a PDF whose native page `i` shows PDF page `i` with no deleted pages, at most 816 pages. When the user names a date, verify its PDF text and choose a matching page with pen strokes; select at least two pages, as the script requires, so imported handwriting covers several pages of the multi-page destination. Do not ask the user for a destination UUID: the script creates its own disposable document and local assets. Never substitute test fixtures or an unconfirmed source.
